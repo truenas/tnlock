@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+[package]
+name = "tnl_tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tnlockd"
+path = "src/bin/tnlockd.rs"
+
+[[bin]]
+name = "tnlockctl"
+path = "src/bin/tnlockctl.rs"
+
+[dependencies]
+tnl_core = { path = "../core" }
+libc = "=0.2.191"
+
+# listmount, statmount and fanotify's mount events, which tnlockd names
+# datasets with (src/datasets.rs), and the INI parser that reads
+# /etc/tnlock.conf by the library's rules (src/lib.rs `settings`).
+[dependencies.truenas_ros]
+git = "https://github.com/truenas/truenas_ros"
+rev = "9c51fc40889c99775dd80c99c35ba7456cbaea93"
+default-features = false
+features = ["mount", "fanotify", "configfile"]

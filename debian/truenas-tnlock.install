@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# The unit and the tmpfiles.d entry are dist/'s; dh_installsystemd and
+# dh_installtmpfiles find them here and write the maintainer scripts.
+usr/sbin/tnlockd
+usr/sbin/tnlockctl
+dist/tnlock.service usr/lib/systemd/system
+dist/tnlock.conf usr/lib/tmpfiles.d

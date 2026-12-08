@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+[workspace]
+members = ["crates/abi", "crates/core", "crates/direct", "crates/tools"]
+# Packages that link the built library, so they build after it (build.sh).
+exclude = ["crates/client", "examples/rust"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+
+[profile.release]
+opt-level = 3
+debug = 1
+panic = "abort"
+lto = "fat"
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"

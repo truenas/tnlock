@@ -1,0 +1,234 @@
+.\" SPDX-License-Identifier: LGPL-3.0-or-later
+.TH TNLOCKD 8 "November 2026" "truenas-tnlock" "System Manager's Manual"
+.SH NAME
+tnlockd \- keep the tnlock region of a node
+.SH SYNOPSIS
+.B tnlockd
+.RB [ \-\-memfd
+.IR PATH " |"
+.B \-\-region
+.IR PATH ]
+.RB [ \-\-socket
+.IR PATH ]
+.RB [ \-\-allow\-unit
+.IR UNIT ]...
+.RB [ \-\-max\-files
+.IR N ]
+.RB [ \-\-max\-procs
+.IR N ]
+.RB [ \-\-break\-timeout
+.IR MS ]
+.RB [ \-\-file\-locks
+.IR N ]
+.RB [ \-\-file\-streams
+.IR N ]
+.RB [ \-\-tag
+.IR TAG ]
+.RB [ \-\-no\-watch ]
+.SH DESCRIPTION
+The processes that serve or use files on a node share their opens,
+share modes, caching grants, byte-range locks and durable opens in one
+region of shared memory, which each of them maps through libtnlock.
+.B tnlockd
+keeps that region. It makes it and hands it to the servers. It ends the
+state of processes that die and expires orphans: it runs the library's
+maintenance at least every 250 ms. It answers
+.BR tnlockctl (8).
+It runs as
+.BR tnlock.service ,
+which starts before the servers that use it.
+.PP
+By default the region is a sealed memfd, which tnlockd hands out on a
+socket at
+.IR /run/tnlock/region .
+The region it serves is, in this order: the one systemd passes back
+from the unit's descriptor store; else the one that processes still
+hold or map, found by name under
+.I /proc
+and taken with
+.BR pidfd_getfd (2)
+or through
+.IR /proc/PID/map_files ;
+else a new one. Unless it came from the store, it goes there. So a
+restart, or a stop and a start of the unit, serves the same region with
+its state. tnlockd adopts a memfd only if root or its own user owns it,
+it is sealed against shrinking, growing and new seals, and it holds a
+region of this format. A descriptor in the store that fails these
+checks leaves the store.
+.PP
+tnlockd makes no new region while a process of root, or of tnlockd's
+own user, holds or maps one. While it cannot take theirs (one of another
+format, two regions, or no rights), it names their pids on stderr and in
+the unit's status. It is not ready meanwhile, extends the unit's start
+timeout, and looks again every second. A memfd of that name that other
+users' processes hold does not count: it stops no takeover and makes
+tnlockd wait for nobody, since any process can make one.
+.PP
+A process that asks for the region must be root, or run as tnlockd's
+own user. With
+.BR \-\-allow\-unit ,
+it must also be in one of those units, which tnlockd reads from the
+cgroup of the peer's pidfd. Each answer is logged, as
+.B attach pid P uid U unit X read\-write
+or
+.BR "refused pid P uid U unit X read\-only: " why .
+.PP
+Asked by
+.BR tnlockctl (8),
+tnlockd counts the state of each dataset, and revokes a dataset's
+grants and orphans. It counts by walking the listings a slice at a time,
+between its other work. It names an fsid by the mount whose statfs gives
+it, from
+.BR listmount (2)
+and
+.BR statmount (2).
+A
+.BR fanotify (7)
+group on its mount namespace tells it which mounts came, moved or went.
+Without CAP_SYS_ADMIN, or on a kernel without mount events, it logs that
+once and polls
+.I /proc/self/mountinfo
+for changes instead. It looks only at mounts of
+local types (zfs, tmpfs, ext4, xfs, btrfs and the like), reached through
+local mounts alone. It never looks at NFS, SMB, FUSE, 9p or Ceph, which
+can hang. It probes each mount once, when it first sees it, and keeps no
+descriptor on it. It keeps every dataset name and fsid it found while it
+runs, so a dataset unmounted since is still known by name. Revoke on
+request is root's, on the JSON socket only. Each one is logged as
+.BR "revoke by pid P uid U unit X: dataset D fsid F: " "N grants, M orphans" .
+A shutdown must name the region. Each shutdown is logged with the peer,
+refused or done.
+.PP
+tnlockd also revokes a dataset's grants and orphans on its own when an
+fsid with state loses its last mount. That is an unmount, lazy or not,
+an export or a destroy, or a snapshot's automount that expires. With
+bind mounts, it is the last of them. A mount over a dataset is no
+unmount. Each revoke is logged as
+.BR "revoke on unmount: dataset D fsid F: " "N grants, M orphans" .
+One that fails is tried again after 1, 2, 4, 8 and 16 s, then given up
+with a warning. A remount that tnlockd sees as an unmount and a mount
+may revoke the dataset, which is safe. A probe holds a mount for
+microseconds: an unmount in that instant fails with EBUSY, and a retry
+succeeds.
+.PP
+A rollback or a receive into a dataset keeps it mounted, and brings
+back files with the same ids and other contents. tnlockd does not see
+it. The service that runs it revokes the dataset once it completes,
+with
+.B tnlockctl revoke
+or the JSON request.
+.PP
+With
+.B \-\-region
+the region is a file instead, for tests and development. tnlockd makes
+it, and its directory, if it is missing, but not while processes still
+map one removed from that path. A region of the same layout keeps its
+state; one of another layout or format is refused.
+.SH OPTIONS
+.TP
+.BI \-\-memfd " PATH"
+Keep the region in a memfd and hand it out on a socket at
+.IR PATH .
+This is the default, with
+.IR /run/tnlock/region .
+.TP
+.BI \-\-region " PATH"
+Keep the region in the file
+.IR PATH .
+.TP
+.BI \-\-socket " PATH"
+The JSON socket that
+.BR tnlockctl (8)
+asks; by default
+.I tnlockd.sock
+in the directory of the region's path. Its directory must pass the
+checks of the region's: owned by root or tnlockd's user, and no access
+for its group or others.
+.TP
+.BI \-\-allow\-unit " UNIT"
+Hand the region only to processes of the systemd unit
+.IR UNIT .
+Give it once for each unit. Without it, the user alone decides.
+.TP
+.BI \-\-max\-files " N"
+The files with state that a new region holds, each stream counted as a
+file (default 1048576, which 0 also gives). Other values are clamped to
+the range 64 to 2097151.
+.TP
+.BI \-\-max\-procs " N"
+The processes that may attach to a new region (default 4096, at least
+4).
+.TP
+.BI \-\-break\-timeout " MS"
+How long a new region lets a grant break wait for its acknowledgement,
+in milliseconds (default 35000).
+.TP
+.BI \-\-file\-locks " N"
+The byte-range locks one file may hold in a new region (default 65536).
+.TP
+.BI \-\-file\-streams " N"
+The streams with state one file may have in a new region (default 4096).
+.TP
+.BI \-\-tag " TAG"
+The owner tag of tnlockd's process, which listings show. The first 32
+bytes count (default
+.BR tnlockd ).
+.TP
+.B \-\-no\-watch
+Do not revoke when a dataset is unmounted: revoke only on request.
+tnlockd still reads the mount table, to name datasets.
+.PP
+The values of
+.B \-\-max\-files
+to
+.B \-\-file\-streams
+apply to a region that tnlockd makes. A memfd region it finds keeps its
+own. A region file must have been made with the same
+values.
+.SH SIGNALS
+SIGTERM, SIGINT and SIGHUP detach tnlockd and end it with status 0. The
+region stays: in the descriptor store and in every process that maps it,
+or as the region file.
+.SH EXIT STATUS
+.TP
+.B 0
+A signal ended it.
+.TP
+.B 1
+An error, or the region file, the handout socket or the control socket
+was removed by other means than
+.BR "tnlockctl shutdown" .
+The unit restarts tnlockd.
+.TP
+.B 10
+.B tnlockctl shutdown
+ended the region. The unit stays stopped, and not failed.
+.SH FILES
+.TP
+.I /run/tnlock/region
+The handout socket. Its directory,
+.IR /run/tnlock ,
+mode 0700 and owned by root, comes from
+.IR /usr/lib/tmpfiles.d/tnlock.conf .
+.TP
+.I /run/tnlock/tnlockd.sock
+The JSON socket, mode 0600.
+.TP
+.I /proc/self/mountinfo
+Polled for changes to the mount table where fanotify's mount events
+are refused.
+.TP
+.I /run/tnlock/region.lock
+Locked while tnlockd runs, so that a second tnlockd of the same path
+stops at once.
+.TP
+.I /usr/lib/systemd/system/tnlock.service
+The unit. A drop-in sets
+.B TNLOCKD_ALLOW
+to an
+.B \-\-allow\-unit
+option for each unit whose processes may attach.
+.SH SEE ALSO
+.BR tnlockctl (8),
+.BR systemd.service (5),
+.BR tmpfiles.d (5)

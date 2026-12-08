@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+usr/include/tnlock.h
+usr/include/tnlock_iter.h
+usr/lib/${DEB_HOST_MULTIARCH}/libtnlock.so

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# tnlockd keeps the tnlock region of this node (docs/ARCHITECTURE.DAEMON.md).
+# Each process that uses the region attaches to it itself. Its unit must
+# start after this one, since the region must exist first.
+[Unit]
+Description=tnlock: shared open, lease and lock state
+Documentation=man:tnlockd(8) man:tnlockctl(8)
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+# The region is a memfd that tnlockd hands out on a socket at
+# /run/tnlock/region. A drop-in in tnlock.service.d names the units whose
+# processes may attach, and orders this unit before them:
+#   [Unit]
+#   Before=app.service
+#   [Service]
+#   Environment="TNLOCKD_ALLOW=--allow-unit app.service"
+# Without TNLOCKD_ALLOW, any root process may attach, which is meant for
+# the lab.
+ExecStart=/usr/sbin/tnlockd --memfd /run/tnlock/region $TNLOCKD_ALLOW
+# The region's memfd waits in the descriptor store while tnlockd restarts,
+# and while the unit is stopped, so the servers' state survives both.
+# No server unit is bound to this one: the store, and tnlockd taking the
+# region back from the servers that map it, keep one region without
+# restarting the servers.
+FileDescriptorStoreMax=1
+FileDescriptorStorePreserve=yes
+# SIGTERM detaches and leaves the region.
+KillSignal=SIGTERM
+Restart=always
+RestartSec=1
+# tnlockctl shutdown ends the region (it leaves the store), and the daemon
+# exits with status 10: it stays down, stopped and not failed. Any other
+# exit is restarted, and the restart serves the same region. It makes a
+# new one only once no root process holds or maps the old one.
+RestartPreventExitStatus=10
+SuccessExitStatus=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+/target
+/out
+# What a package build leaves: the homes of rustup and cargo, which a
+# build keeps inside the tree, and debhelper's staging.
+/debian/cargo/
+/debian/rustup/
+/debian/tmp/
+/debian/libtnlock1/
+/debian/libtnlock-dev/
+/debian/truenas-tnlock/
+/debian/.debhelper/
+/debian/files
+/debian/*.debhelper
+/debian/*.debhelper.log
+/debian/*.substvars
+/debian/debhelper-build-stamp
+core.*
+# memcheck's dumps of a test that faults on purpose, and diff.sh's traces
+vgcore.*
+trace-*-[ab].txt

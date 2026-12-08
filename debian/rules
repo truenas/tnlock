@@ -1,0 +1,85 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: LGPL-3.0-or-later
+
+#export DH_VERBOSE = 1
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
+include /usr/share/dpkg/buildflags.mk
+
+# The toolchain is read from rust-toolchain.toml rather than repeated
+# here, so moving it is one edit in one place.
+RUST_VERSION := $(shell sed -n 's/^channel = "\(.*\)"$$/\1/p' \
+                  rust-toolchain.toml)
+
+# Inside the build tree, so the build writes nowhere else (Policy 4.9)
+# and `debian/rules clean` removes what it left. HOME too: sbuild points
+# it at a directory that does not exist.
+export CARGO_HOME = $(CURDIR)/debian/cargo
+export RUSTUP_HOME = $(CURDIR)/debian/rustup
+export HOME = $(CURDIR)/debian
+# Where the install step below looks, whatever the environment says.
+export CARGO_TARGET_DIR = $(CURDIR)/target
+
+# The paths in the debug info, made relative the way dpkg-buildflags
+# makes a C package's (-ffile-prefix-map); CARGO_HOME is inside
+# $(CURDIR), so this covers the crates too. And the link flags of
+# hardening=+all (-z relro, -z now), handed to the linker as Debian's
+# own cargo wrapper does: rustc reads neither CFLAGS nor LDFLAGS.
+# Nothing sets build.rustflags, which this would replace.
+export RUSTFLAGS = --remap-path-prefix=$(CURDIR)=. \
+	$(foreach f,$(LDFLAGS),-C link-arg=$(f))
+
+# A symbol the library gains or loses fails the build until
+# debian/libtnlock1.symbols records it.
+export DPKG_GENSYMBOLS_CHECK_LEVEL = 4
+
+R = $(CARGO_TARGET_DIR)/release
+LIB = debian/tmp/usr/lib/$(DEB_HOST_MULTIARCH)
+
+%:
+	dh $@
+
+# No dh-cargo buildsystem: every step below is this file's.
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	rustup toolchain install $(RUST_VERSION) --profile minimal \
+		--no-self-update
+	# --locked: Cargo.lock pins the libc, twox-hash and bitflags crates,
+	# and the commit of truenas_ros that the tools use. It also lists loom
+	# and the crates loom needs, which truenas_ros wants only under
+	# cfg(loom), so no build here compiles them. The release profile keeps
+	# debug = 1, which dh_strip moves into the -dbgsym packages.
+	rustup run $(RUST_VERSION) cargo build --release --locked --workspace
+
+# The suite is not run here. As an ordinary user, as sbuild builds, four
+# of the daemon's tests fail: they take a region from another process,
+# which needs root (pidfd_getfd, /proc/PID/map_files), or expect root in
+# its log. The doorbell tests skip their root halves. The engine's tests
+# need /dev/shm and hold the deadlines of SPEC S1.6 (a dead owner's
+# state ends within a second), which a loaded builder can miss. The
+# build would fail for the builder's sake, or pass on part of the suite.
+# The whole suite runs before each commit (CONTRIBUTING.md), as root.
+override_dh_auto_test:
+
+# cargo names the file after the crate; it goes in under its SONAME,
+# libtnlock.so.TNL_ABI_VERSION (crates/direct/build.rs).
+override_dh_auto_install:
+	install -D -m 0644 $(R)/libtnl_direct.so $(LIB)/libtnlock.so.1
+	ln -s libtnlock.so.1 $(LIB)/libtnlock.so
+	# Only the public headers. include/tnlock_private.h stays out of
+	# libtnlock-dev: it is for the tools and tests in this source.
+	install -D -m 0644 include/tnlock.h debian/tmp/usr/include/tnlock.h
+	install -D -m 0644 include/tnlock_iter.h \
+		debian/tmp/usr/include/tnlock_iter.h
+	install -D -m 0755 -t debian/tmp/usr/sbin $(R)/tnlockd $(R)/tnlockctl
+
+override_dh_auto_clean:
+	rm -rf target debian/cargo debian/rustup
+
+# TrueNAS upgrades this package only within a whole OS upgrade, which
+# ends in a reboot, so the maintainer scripts never stop or restart a
+# running tnlockd; it and the servers that map its region go on until
+# the reboot.
+override_dh_installsystemd:
+	dh_installsystemd --no-stop-on-upgrade

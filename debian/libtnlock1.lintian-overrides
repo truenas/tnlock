@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+
+# Not an upload to the Debian archive, so there is no ITP bug to close.
+libtnlock1: initial-upload-closes-no-bugs
+
+# Rust, not C: _FORTIFY_SOURCE works through glibc's C headers, which no
+# part of the library is compiled with.
+libtnlock1: hardening-no-fortify-functions [usr/lib/*/libtnlock.so.1]

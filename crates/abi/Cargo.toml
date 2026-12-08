@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# The C ABI's constants and struct layouts in Rust, shared by the library
+# and by tnlock-client, the crate Rust servers call it through.
+[package]
+name = "tnl_abi"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false

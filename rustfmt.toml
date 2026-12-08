@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# CONTRIBUTING.md: no line passes 100 columns. The Max heuristics keep this
+# codebase's compact one-liners, so only what really exceeds the width
+# is broken.
+max_width = 100
+use_small_heuristics = "Max"

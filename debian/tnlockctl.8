@@ -1,0 +1,160 @@
+.\" SPDX-License-Identifier: LGPL-3.0-or-later
+.TH TNLOCKCTL 8 "November 2026" "truenas-tnlock" "System Manager's Manual"
+.SH NAME
+tnlockctl \- show and end the state in the tnlock region
+.SH SYNOPSIS
+.B tnlockctl
+.RB [ \-\-region
+.IR PATH ]
+.RB [ \-\-socket
+.IR PATH ]
+.RB [ \-\-json ]
+.I command
+.RI [ argument ...]
+.SH DESCRIPTION
+.B tnlockctl
+asks
+.BR tnlockd (8),
+over its JSON socket, about the region in which the processes of the
+node share their open and lock state. It prints the answer as a
+table, a row per item. With
+.B \-\-json
+it prints JSON instead, one object on one line: the daemon's answer, or
+for a listing the items of every page in one array.
+Listings fetch every page. A table cell shows control characters, line
+separators and the marks that reorder text as escapes, such as
+.B \en
+and
+.BR \eu{001b} .
+So no value can make a row of its own or steer the terminal.
+.PP
+When no daemon answers and
+.I PATH
+is a region file, tnlockctl attaches to it and answers the same
+requests itself. A memfd region has no file to read: with tnlockd's
+handout socket at
+.I PATH
+and no daemon, tnlockctl says so and stops.
+.SH OPTIONS
+.TP
+.BI \-\-region " PATH"
+The region's path (default
+.IR /run/tnlock/region ).
+.TP
+.BI \-\-socket " PATH"
+tnlockd's JSON socket; by default
+.I tnlockd.sock
+in the directory of
+.IR PATH .
+.TP
+.B \-\-json
+Print JSON rather than tables.
+.SH COMMANDS
+.TP
+.B status
+The region, its kind (memfd, with its id, or file), the daemon's pid,
+the region's age and size, the attached processes and the counts.
+.TP
+.BR opens " [" \-\-orphans ]
+The opens, with their paths, tags, owners, access, share modes, grants
+and states.
+.B \-\-orphans
+keeps only orphans: durable opens whose process went, kept until they
+are reclaimed, purged or expire.
+.TP
+.B locks
+The byte-range locks, each with the path of its open.
+.TP
+.BR records " [" \-\-ns
+.IR NS ]
+The records of a namespace:
+.B session
+(the default),
+.BR share ,
+or a number.
+.TP
+.B stats
+The tables (capacity, used, high water), the counts, the grants by
+state, and the counters since the region was made.
+.TP
+.B stats \-\-by\-dataset
+For each dataset with state: its mount point, its fsid, and its files
+with state, live opens, orphans, leases, oplocks, delegations,
+byte-range locks and grants in a break. The dataset is the source of
+the mount whose statfs gives the fsid (a ZFS dataset;
+.I dataset@snap
+for a mounted snapshot). A dataset no longer mounted shows
+.B \-
+as its mount point. An fsid that no mount has given while tnlockd ran
+shows its 16 hex digits as its name.
+.TP
+.BI purge\-orphan " KIND CLIENT COOKIE"
+Purge an orphan;
+.I KIND
+is smb2, nfs4 or local, and
+.I CLIENT
+is 32 hex digits, as
+.B opens
+shows them.
+.TP
+\fBrevoke\fP \fIDATASET\fP|\fIFSID\fP [\fB\-\-grants\fP | \fB\-\-orphans\fP]
+Break every caching grant of the dataset to none, without waiting for
+acks, and purge its orphans, persistent ones too; or only one of the
+two. Live opens, share modes, byte-range locks of live opens, and
+records stay. It prints the grants broken and the orphans purged of
+each fsid. An
+.I FSID
+is 16 hex digits, or 0x and up to 16. An argument that starts with 0x
+and is no fsid is refused. Anything else names a dataset, mounted now
+or seen mounted by tnlockd since it started. Only tnlockd revokes, for
+root. It logs each revoke with the caller's pid, uid and unit. With no
+daemon answering, tnlockctl revokes nothing and fails. Run it after a
+rollback or a receive into a dataset completes. tnlockd
+revokes on its own only when a dataset is unmounted
+.RB ( tnlockd (8)).
+.TP
+.BR shutdown " [" \-\-force ]
+End the region, once the state of dead owners has ended. It is refused
+while another process is attached, unless
+.BR \-\-force .
+A daemon that answers ends the region and exits for good, with status
+10, which
+.B tnlock.service
+does not restart. A memfd region then leaves systemd's descriptor store.
+It stays only in the processes that still map it, until they end. With
+no daemon, tnlockctl removes a region file itself. After a forced
+shutdown, servers still on the old region keep it until they end. No
+tnlockd makes a new one before that.
+.PP
+.BR opens ,
+.BR locks ,
+.B records
+and
+.B stats \-\-by\-dataset
+take
+.BI \-\-dataset " NAME"
+or
+.BI \-\-fsid " HEX"
+after the command, to keep the items of that dataset or fsid.
+tnlockctl filters, after fetching every page.
+.SH EXIT STATUS
+.TP
+.B 0
+Done.
+.TP
+.B 1
+An error, a refusal, a command it does not know, or a missing argument.
+The reason goes to stderr.
+.TP
+.B 2
+No command was given.
+.SH FILES
+.TP
+.I /run/tnlock/region
+tnlockd's handout socket, the default
+.IR PATH .
+.TP
+.I /run/tnlock/tnlockd.sock
+tnlockd's JSON socket.
+.SH SEE ALSO
+.BR tnlockd (8)

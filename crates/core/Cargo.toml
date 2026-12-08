@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+[package]
+name = "tnl_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc = "=0.2.191"
+tnl_abi = { path = "../abi" }
+# XXH3-64 alone, for stream ids and keys (src/hash.rs). The exact version
+# is pinned, so that an upgrade gets a review.
+twox-hash = { version = "=2.1.5", default-features = false, features = ["xxhash3_64"] }
+
+# build.rs digests the sources with the same hash.
+[build-dependencies]
+twox-hash = { version = "=2.1.5", default-features = false, features = ["xxhash3_64"] }

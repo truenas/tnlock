@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+[package]
+name = "tnl_direct"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tnl_core = { path = "../core" }
+libc = "=0.2.191"
+
+# The INI parser that reads /etc/tnlock.conf (src/config.rs). The rev is
+# the tools' own, so one copy builds.
+[dependencies.truenas_ros]
+git = "https://github.com/truenas/truenas_ros"
+rev = "9c51fc40889c99775dd80c99c35ba7456cbaea93"
+default-features = false
+features = ["configfile"]
