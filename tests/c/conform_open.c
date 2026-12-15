@@ -1217,7 +1217,7 @@ void t_detach_cleanup(void)
 	p_detach(peer_a);
 	EQ(p_open(peer_b, 0, &req_b, &res), TNL_OK);
 	EQ(p_rec_get(peer_b, 3, &key9, buf, &len), TNL_NOT_FOUND);
-	EQ(p_reconnect(peer_b, &client1, 20, &reconnect_res, NULL), TNL_OK);
+	EQ(p_reconnect(peer_b, &client1, 20, NULL, &reconnect_res, NULL), TNL_OK);
 	EQ(reconnect_res.granted, CACHE_ALL);
 	peer_stop(peer_a);
 }

@@ -13,6 +13,7 @@ use tnl_core::abi::*;
 use tnl_core::layout::*;
 use tnl_core::mbox::{get, put, CLOSE_FILE_WORD, FIRST_RESULT, OPCODE_CLOSE, OPCODE_OPEN};
 use tnl_core::names::Names;
+use tnl_core::opens::handle_parts;
 use tnl_core::req::OpenArgs;
 use tnl_core::{Caller, Engine, Platform, Scratch};
 
@@ -232,7 +233,8 @@ fn a_heap_region_runs_the_engine() {
     });
 
     // When caller_a's owner ends, its durable open becomes an orphan, and
-    // caller_b reconnects it and gets its blob and owner data back.
+    // caller_b reconnects it, gets its blob and owner data back, and gives
+    // it new owner data.
     engine.reap_owner(&caller_b, caller_a.proc_, caller_a.proc_gen, true);
     let (mut blob, mut owner_data) = ([0u8; 8], [0u8; 8]);
     let mut reconnected = ReconnectRes { blob_len: 8, owner_len: 8, ..ReconnectRes::default() };
@@ -243,6 +245,7 @@ fn a_heap_region_runs_the_engine() {
             KIND_SMB2,
             &key,
             5,
+            Some(b"owner 2"),
             &mut reconnected,
             Some(&mut blob[..]),
             Some(&mut owner_data[..])
@@ -251,6 +254,10 @@ fn a_heap_region_runs_the_engine() {
     );
     assert_eq!(&blob[..reconnected.blob_len as usize], b"blob");
     assert_eq!(&owner_data[..reconnected.owner_len as usize], b"owner");
+    let open_slot = engine.open_s(handle_parts(reconnected.handle).0);
+    let blob_slot = engine.open_blob(caller_b.ctx, open_slot).expect("the open has no blob slot");
+    assert_eq!(blob_slot.owner_len.load(std::sync::atomic::Ordering::Relaxed), 7);
+    assert_eq!(&blob_slot.owner_data.bytes()[..7], b"owner 2");
     let mut closed = CloseRes::default();
     assert_eq!(engine.close(&caller_b, &mut scratch_b, reconnected.handle, &mut closed), TNL_OK);
     assert_eq!(engine.close(&caller_b, &mut scratch_b, res_b.handle, &mut closed), TNL_OK);

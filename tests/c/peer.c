@@ -685,14 +685,20 @@ int any_break_ack(tnl_ctx *context, const tnl_fileid *file_id, const tnl_key *cl
 	return status;
 }
 
-int any_reconnect(tnl_ctx *context, const tnl_key *client, uint64_t cookie,
-		  tnl_reconnect_res *res)
+static int reconnect_kinds(tnl_ctx *context, const tnl_key *client, uint64_t cookie,
+			   const tnl_datum *owner_data, tnl_reconnect_res *res)
 {
 	int status = TNL_NOT_FOUND;
 
 	for (int i = 0; i < 3 && status == TNL_NOT_FOUND; i++)
-		status = api.reconnect(context, kinds[i], client, cookie, res);
+		status = api.reconnect(context, kinds[i], client, cookie, owner_data, res);
 	return status;
+}
+
+int any_reconnect(tnl_ctx *context, const tnl_key *client, uint64_t cookie,
+		  tnl_reconnect_res *res)
+{
+	return reconnect_kinds(context, client, cookie, NULL, res);
 }
 
 int any_purge_orphan(tnl_ctx *context, const tnl_key *client, uint64_t cookie)
@@ -704,11 +710,22 @@ int any_purge_orphan(tnl_ctx *context, const tnl_key *client, uint64_t cookie)
 	return status;
 }
 
+/* Bits of a P_RECONNECT command's flags. */
+#define RECONNECT_OWNER_DATA 0x1	/* new owner data, in `data` */
+#define RECONNECT_NULL_DATA 0x2		/* its pointer was NULL */
+
 static void do_reconnect(tnl_ctx *context, const struct cmd *command, struct reply *response)
 {
+	tnl_datum owner_data = {
+		.data = command->flags & RECONNECT_NULL_DATA ? NULL : command->data,
+		.len = command->len,
+	};
+
 	response->rr.blob = response->data;
 	response->rr.blob_len = TNL_BLOB_MAX;
-	response->rc = any_reconnect(context, &command->client, command->cookie, &response->rr);
+	response->rc = reconnect_kinds(context, &command->client, command->cookie,
+				       command->flags & RECONNECT_OWNER_DATA ? &owner_data : NULL,
+				       &response->rr);
 	response->rr.blob = NULL;
 }
 
@@ -1396,13 +1413,21 @@ int p_grace_end(struct peer *proc, uint32_t kind, uint64_t *purged)
 }
 
 int p_reconnect(struct peer *proc, const tnl_key *client, uint64_t cookie,
-		tnl_reconnect_res *res, void *blob)
+		const tnl_datum *owner_data, tnl_reconnect_res *res, void *blob)
 {
 	struct cmd *command = newcmd(P_RECONNECT);
 	struct reply *response;
 
 	command->client = *client;
 	command->cookie = cookie;
+	if (owner_data != NULL) {
+		command->flags = RECONNECT_OWNER_DATA;
+		command->len = (uint32_t)owner_data->len;
+		if (owner_data->data == NULL)
+			command->flags |= RECONNECT_NULL_DATA;
+		else if (owner_data->len <= DATA_MAX)
+			memcpy(command->data, owner_data->data, owner_data->len);
+	}
 	response = call(proc, command, 10000);
 	*res = response->rr;
 	if (blob != NULL && response->rc == TNL_OK &&

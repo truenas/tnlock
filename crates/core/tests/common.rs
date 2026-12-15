@@ -665,7 +665,7 @@ pub fn reconnect(
     cookie: u64,
     res: &mut ReconnectRes,
 ) -> i32 {
-    engine.reconnect(&who.caller, &mut who.scratch, kind, client, cookie, res, None, None)
+    engine.reconnect(&who.caller, &mut who.scratch, kind, client, cookie, None, res, None, None)
 }
 
 pub fn io(

@@ -1104,21 +1104,28 @@ typedef struct tnl_reconnect_res {
  * no live open of the grant (S6.4). A grant in a break then sends its
  * break event again, to the new home.
  *
- * @param kind    The open's protocol, TNL_KIND_*. A cookie names an open
- *                only within its protocol (S6.1).
- * @param client  The client key the open was made under.
- * @param cookie  The durable id given at open.
- * @param res     The new handle, the file and the grant. The stored blob
- *                comes when `res->blob` is not NULL, and the stored owner
- *                data when `res->owner_data` is not NULL.
+ * @param kind            The open's protocol, TNL_KIND_*. A cookie names
+ *                        an open only within its protocol (S6.1).
+ * @param client          The client key the open was made under.
+ * @param cookie          The durable id given at open.
+ * @param new_owner_data  The owner data that the open keeps from now on in
+ *                        place of the orphan's (S6.5), or NULL to keep the
+ *                        orphan's.
+ * @param res             The new handle, the file and the grant. The
+ *                        orphan's blob comes when `res->blob` is not NULL,
+ *                        and its owner data when `res->owner_data` is not
+ *                        NULL.
  * @return TNL_OK, TNL_NOT_FOUND when no such orphan is left, TNL_EXISTS
  *         when the cookie names a live open, TNL_TOO_BIG when
  *         `res->blob` or `res->owner_data` is too small
  *         (`res->blob_len` and `res->owner_len` then hold the sizes
- *         stored), TNL_INVALID for an unknown `kind`, or -errno.
+ *         stored), TNL_INVALID for an unknown `kind` or for
+ *         `new_owner_data` longer than TNL_OWNER_DATA_MAX or with a NULL
+ *         `data` and a `len`, or -errno.
  */
 int tnl_reconnect(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
-		  uint64_t cookie, tnl_reconnect_res *res);
+		  uint64_t cookie, const tnl_datum *new_owner_data,
+		  tnl_reconnect_res *res);
 
 /**
  * Read the blob and the owner data of the orphan that tnl_reconnect()

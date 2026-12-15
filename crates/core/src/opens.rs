@@ -2211,7 +2211,9 @@ impl<P: Platform> Engine<P> {
         Err(-libc::EAGAIN)
     }
 
-    /// tnl_reconnect (S6.4, MS-SMB2 3.3.5.9.7).
+    /// tnl_reconnect (S6.4, MS-SMB2 3.3.5.9.7). With `new_owner_data`, the
+    /// open keeps it in place of the orphan's owner data (S6.5), and `res`
+    /// still gets the orphan's.
     #[allow(clippy::too_many_arguments)]
     pub fn reconnect(
         &self,
@@ -2220,6 +2222,7 @@ impl<P: Platform> Engine<P> {
         kind: u32,
         client: &Key,
         cookie: u64,
+        new_owner_data: Option<&[u8]>,
         res: &mut ReconnectRes,
         blob: Option<&mut [u8]>,
         owner_data: Option<&mut [u8]>,
@@ -2227,6 +2230,9 @@ impl<P: Platform> Engine<P> {
         let Some(bits) = kind_bits(kind) else {
             return TNL_INVALID;
         };
+        if new_owner_data.is_some_and(|data| data.len() > OWNER_DATA_MAX) {
+            return TNL_INVALID;
+        }
         let (capacity, owner_capacity) = (res.blob_len as usize, res.owner_len as usize);
         let (mut txn, open, gen, file) =
             match self.lock_orphan(caller, scratch, bits, client, cookie) {
@@ -2244,6 +2250,22 @@ impl<P: Platform> Engine<P> {
             self.flush(caller, scratch);
             return TNL_TOO_BIG;
         }
+        // New owner data for an orphan without a blob slot needs a slot. It
+        // is taken before anything changes, so a full table leaves the orphan
+        // as it was.
+        let new_slot = if new_owner_data.is_some_and(|data| !data.is_empty())
+            && self.open_blob(txn.log(), open_slot).is_none()
+        {
+            let slot = txn.alloc(TABLE_BLOB);
+            if slot == 0 {
+                txn.done();
+                self.flush(caller, scratch);
+                return -libc::ENOSPC;
+            }
+            slot
+        } else {
+            0
+        };
         txn.touch_open(open_slot);
         open_slot.open_state.store(
             open_slot.open_state.load(Relaxed) & !(OPEN_STATE_ORPHAN | OPEN_STATE_COURTESY),
@@ -2296,9 +2318,51 @@ impl<P: Platform> Engine<P> {
         res.blob_len = blob_len as u32;
         res.owner_len = owner_len as u32;
         self.copy_stored(txn.log(), open_slot, (blob_len, owner_len), blob, owner_data);
-        crate::backend::durable_reconnected(client, cookie);
+        if let Some(data) = new_owner_data {
+            self.replace_owner_data(&mut txn, open, new_slot, blob_len, data);
+        }
+        crate::backend::durable_reconnected(client, cookie, new_owner_data);
         txn.count(COUNT_RECLAIMED);
         self.end_txn(txn, caller, scratch, TNL_OK)
+    }
+
+    /// Open `open` keeps `data` as its owner data from now on (S6.5), and its
+    /// blob of `blob_len` bytes stays. `new_slot` is the slot that the
+    /// transaction took for an open that had none, or 0. An open left with
+    /// neither a blob nor owner data gives up its slot, as an open made with
+    /// neither takes none. The caller logged the open (touch_open).
+    fn replace_owner_data(
+        &self,
+        txn: &mut Txn<'_, P>,
+        open: u32,
+        new_slot: u32,
+        blob_len: usize,
+        data: &[u8],
+    ) {
+        let open_slot = self.open_s(open);
+        if new_slot != 0 {
+            // The transaction made the slot, so its bytes need no undo images.
+            let blob_slot = self.blob(new_slot);
+            blob_slot.len.store(0, Relaxed);
+            blob_slot.owner_len.store(data.len() as u32, Relaxed);
+            blob_slot.owner_data.write_at(0, data);
+            open_slot.blob.store(new_slot, Relaxed);
+            return;
+        }
+        let Some(blob_slot) = self.open_blob(txn.log(), open_slot) else {
+            return;
+        };
+        if data.is_empty() && blob_len == 0 {
+            txn.free(TABLE_BLOB, open_slot.blob.load(Relaxed));
+            open_slot.blob.store(0, Relaxed);
+            return;
+        }
+        txn.touch_u32(&blob_slot.owner_len);
+        blob_slot.owner_len.store(data.len() as u32, Relaxed);
+        if !data.is_empty() {
+            txn.touch_bytes(&blob_slot.owner_data);
+            blob_slot.owner_data.write_at(0, data);
+        }
     }
 
     /// The lengths of the blob and the owner data of open `open_slot`, 0 for

@@ -64,7 +64,7 @@ struct api {
 	int (*lock_test_file)(tnl_ctx *, const tnl_fileid *,
 			      const tnl_lock_req *, tnl_lock_req *);
 	int (*reconnect)(tnl_ctx *, uint32_t, const tnl_key *, uint64_t,
-			 tnl_reconnect_res *);
+			 const tnl_datum *, tnl_reconnect_res *);
 	int (*lock)(tnl_ctx *, const tnl_lock_req *, uint64_t *,
 		    tnl_lock_req *);
 	int (*unlock)(tnl_ctx *, const tnl_lock_req *);

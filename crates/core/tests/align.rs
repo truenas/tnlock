@@ -416,6 +416,7 @@ fn a_share_conflict_keeps_an_orphan_of_the_same_key() {
             KIND_SMB2,
             &client,
             61,
+            None,
             &mut res,
             None,
             None
@@ -549,6 +550,7 @@ fn a_cookie_names_an_orphan_within_its_protocol() {
             KIND_SMB2,
             &client,
             5,
+            None,
             &mut reconnected,
             None,
             None
@@ -593,6 +595,7 @@ fn a_cookie_names_an_orphan_within_its_protocol() {
             KIND_NFS4,
             &client,
             5,
+            None,
             &mut reconnected,
             None,
             None
@@ -632,6 +635,7 @@ fn a_recall_of_persistent_orphans_waits_for_the_reclaim() {
             KIND_NFS4,
             &client,
             33,
+            None,
             &mut res,
             None,
             None
@@ -727,6 +731,7 @@ fn an_orphan_stays_through_a_break_that_keeps_handle_caching() {
         KIND_SMB2,
         &keys(1).0,
         91,
+        None,
         &mut reconnected,
         None,
         None,

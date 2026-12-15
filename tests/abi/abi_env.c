@@ -612,10 +612,10 @@ int any_break_ack(tnl_ctx *ctx, const tnl_fileid *file_id, const tnl_key *client
 int any_reconnect(tnl_ctx *ctx, const tnl_key *client, uint64_t cookie,
 		  tnl_reconnect_res *res)
 {
-	int status = api.reconnect(ctx, TNL_KIND_SMB2, client, cookie, res);
+	int status = api.reconnect(ctx, TNL_KIND_SMB2, client, cookie, NULL, res);
 
 	if (status == TNL_NOT_FOUND)
-		status = api.reconnect(ctx, TNL_KIND_NFS4, client, cookie, res);
+		status = api.reconnect(ctx, TNL_KIND_NFS4, client, cookie, NULL, res);
 	return status;
 }
 

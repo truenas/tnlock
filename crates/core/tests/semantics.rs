@@ -4,7 +4,10 @@
 
 mod common;
 use common::*;
+use std::sync::atomic::Ordering::Relaxed;
 use tnl_core::abi::*;
+use tnl_core::layout::{SLOT_FREE, SLOT_USED, TABLE_BLOB};
+use tnl_core::opens::handle_parts;
 
 /// S3.1 to S3.3 (MS-FSA 2.1.5.1.2.2): an open that shares nothing refuses
 /// other data opens, even its own owner's, while an attribute open still
@@ -202,6 +205,7 @@ fn durable_orphan_and_reconnect() {
         KIND_SMB2,
         &req.client,
         77,
+        None,
         &mut reconnected,
         Some(&mut buf),
         None,
@@ -219,6 +223,7 @@ fn durable_orphan_and_reconnect() {
             KIND_SMB2,
             &req.client,
             77,
+            None,
             &mut reconnected,
             None,
             None
@@ -226,6 +231,129 @@ fn durable_orphan_and_reconnect() {
         TNL_NOT_FOUND
     );
     region.engine.check().unwrap();
+}
+
+/// S6.4, S6.5: a reconnect may give the open new owner data, and its result
+/// still gives the orphan's. The orphan that the next end of its owner
+/// leaves keeps the new owner data, and a reconnect without any keeps it.
+/// Owner data past its maximum is refused, and so is owner data that needs a
+/// blob slot when the table is full. Both leave the orphan. An open left
+/// with neither a blob nor owner data gives up its slot.
+#[test]
+fn a_reconnect_replaces_the_owner_data() {
+    let region = env("owner-data");
+    let engine = &region.engine;
+    let (mut owner_a, mut owner_b) = (who(engine), who(engine));
+    let (mut owner_c, mut owner_d) = (who(engine), who(engine));
+    let mut req = oreq(12, TNL_READ, SHARE_ALL);
+    req.client = keys(4).0;
+    req.flags = OPEN_DURABLE | OPEN_PERSIST;
+    req.cookie = 66;
+    assert_eq!(open(engine, &mut owner_a, &req).0, TNL_OK);
+    engine.reap_owner(&owner_b.caller, owner_a.caller.proc_, owner_a.caller.proc_gen, true);
+    let new: &[u8] = b"slot 1 seq 5";
+    let mut res = ReconnectRes::default();
+    let too_long = [7u8; OWNER_DATA_MAX + 1];
+    assert_eq!(
+        engine.reconnect(
+            &owner_b.caller,
+            &mut owner_b.scratch,
+            KIND_SMB2,
+            &req.client,
+            66,
+            Some(&too_long),
+            &mut res,
+            None,
+            None
+        ),
+        TNL_INVALID
+    );
+    // The orphan has no blob slot, and the blob table is full.
+    let blob_cache = &engine.cache(owner_b.caller.ctx).cache_len[TABLE_BLOB];
+    let cached = blob_cache.swap(0, Relaxed);
+    let (count, table) = (engine.layout.tables[TABLE_BLOB].count, &engine.hdr().tables[TABLE_BLOB]);
+    let base = table.high_water.load(Relaxed);
+    for slot in base..count {
+        engine.slot_hdr(TABLE_BLOB, slot).state.store(SLOT_USED, Relaxed);
+    }
+    table.high_water.store(count, Relaxed);
+    assert_eq!(
+        engine.reconnect(
+            &owner_b.caller,
+            &mut owner_b.scratch,
+            KIND_SMB2,
+            &req.client,
+            66,
+            Some(new),
+            &mut res,
+            None,
+            None
+        ),
+        -libc::ENOSPC
+    );
+    for slot in base..count {
+        engine.slot_hdr(TABLE_BLOB, slot).state.store(SLOT_FREE, Relaxed);
+    }
+    table.high_water.store(base, Relaxed);
+    blob_cache.store(cached, Relaxed);
+    assert_eq!(
+        engine.reconnect(
+            &owner_b.caller,
+            &mut owner_b.scratch,
+            KIND_SMB2,
+            &req.client,
+            66,
+            Some(new),
+            &mut res,
+            None,
+            None
+        ),
+        TNL_OK
+    );
+    assert_eq!(res.owner_len, 0, "the orphan had no owner data");
+    // owner_b ends, and owner_c reconnects without new owner data.
+    engine.reap_owner(&owner_c.caller, owner_b.caller.proc_, owner_b.caller.proc_gen, true);
+    let mut owner_data = [0u8; OWNER_DATA_MAX];
+    let mut res = ReconnectRes { owner_len: OWNER_DATA_MAX as u32, ..ReconnectRes::default() };
+    assert_eq!(
+        engine.reconnect(
+            &owner_c.caller,
+            &mut owner_c.scratch,
+            KIND_SMB2,
+            &req.client,
+            66,
+            None,
+            &mut res,
+            None,
+            Some(&mut owner_data)
+        ),
+        TNL_OK
+    );
+    assert_eq!(&owner_data[..res.owner_len as usize], new);
+    // owner_c ends, and the orphan still has the owner data. Empty owner
+    // data clears it, and the open gives up its slot.
+    engine.reap_owner(&owner_d.caller, owner_c.caller.proc_, owner_c.caller.proc_gen, true);
+    owner_data.fill(0);
+    let mut res = ReconnectRes { owner_len: OWNER_DATA_MAX as u32, ..ReconnectRes::default() };
+    assert_eq!(
+        engine.reconnect(
+            &owner_d.caller,
+            &mut owner_d.scratch,
+            KIND_SMB2,
+            &req.client,
+            66,
+            Some(&[]),
+            &mut res,
+            None,
+            Some(&mut owner_data)
+        ),
+        TNL_OK
+    );
+    assert_eq!(&owner_data[..res.owner_len as usize], new);
+    let open_index = handle_parts(res.handle).0;
+    assert_eq!(engine.open_s(open_index).blob.load(Relaxed), 0, "the open kept its blob slot");
+    assert_eq!(close(engine, &mut owner_d, res.handle).0, TNL_OK);
+    engine.check().unwrap();
 }
 
 /// S3.4 step 3, S6.3 (MS-SMB2 3.3.4.7): an open that conflicts with an

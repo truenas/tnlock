@@ -899,6 +899,7 @@ fn reconnect_during_a_break() {
             KIND_SMB2,
             &req.client,
             9,
+            None,
             &mut reconnected,
             None,
             None
@@ -936,6 +937,7 @@ fn reconnect_during_a_break() {
             KIND_SMB2,
             &req.client,
             10,
+            None,
             &mut reconnected,
             None,
             None
@@ -961,6 +963,7 @@ fn reconnect_during_a_break() {
             KIND_SMB2,
             &req.client,
             11,
+            None,
             &mut reconnected,
             None,
             None

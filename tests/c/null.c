@@ -165,9 +165,10 @@ API int tnl_grant_release(tnl_ctx *ctx, const tnl_fileid *file, const tnl_key *c
 	return TNL_NOT_FOUND;
 }
 API int tnl_reconnect(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
-		      uint64_t cookie, tnl_reconnect_res *res)
+		      uint64_t cookie, const tnl_datum *new_owner_data,
+		      tnl_reconnect_res *res)
 {
-	(void)ctx; (void)kind; (void)client; (void)cookie; (void)res;
+	(void)ctx; (void)kind; (void)client; (void)cookie; (void)new_owner_data; (void)res;
 	return TNL_NOT_FOUND;
 }
 API int tnl_orphan_get(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,

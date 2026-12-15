@@ -28,17 +28,18 @@ and an HA failover.
   does. The orphan also goes when a timeout takes its handle caching,
   or when `durable_ms` passes after its owner's end. `tnl_purge_orphan()`,
   `tnl_fsid_revoke()` and `tnl_grace_end()` purge one too (S11.5,
-  S11.6, S6.7). `tnl_reconnect(kind, client, cookie)` also ends it. The
-  call gives the orphan to the caller with a new handle, its grant, its
-  locks (same owner values), its blob and its owner data. A break in
-  progress comes back with the reconnect. The grant's home moves to the
-  caller only when the old home has ended or holds no live open of the
-  grant, and only a new home gets the break again (S6.4; MS-SMB2
-  3.3.4.7, 3.3.5.9.12). A persistent orphan can be in a break, and so
-  can an orphan whose break keeps handle caching. So can any orphan
-  after `tnl_fsid_revoke()` with `TNL_REVOKE_GRANTS` alone, which breaks
-  the grant without a purge. A non-persistent orphan then goes at the
-  timeout (S11.6, S6.3).
+  S11.6, S6.7). `tnl_reconnect(kind, client, cookie, new_owner_data)`
+  also ends it. The call gives the orphan to the caller with a new
+  handle, its grant, its locks (same owner values), its blob and its
+  owner data. New owner data, when the caller gives it, replaces the
+  orphan's from then on. A break in progress comes back with the
+  reconnect. The grant's home moves to the caller only when the old home
+  has ended or holds no live open of the grant, and only a new home gets
+  the break again (S6.4; MS-SMB2 3.3.4.7, 3.3.5.9.12). A persistent
+  orphan can be in a break, and so can an orphan whose break keeps
+  handle caching. So can any orphan after `tnl_fsid_revoke()` with
+  `TNL_REVOKE_GRANTS` alone, which breaks the grant without a purge. A
+  non-persistent orphan then goes at the timeout (S11.6, S6.3).
 - An orphan that goes closes as `tnl_close()` would (SPEC S6.3). MS-SMB2
   closes a durable open that expires, or that a break leaves without a
   connection (3.3.6.2, 3.3.4.6, 3.3.4.7), as 3.3.4.17 does, and that

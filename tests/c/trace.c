@@ -427,7 +427,7 @@ static void do_reconnect(void)
 	client = (tnl_key){ cookie_clients[which], 0 };
 	if (pick(8) == 0)
 		client.hi = (uint64_t)pick(NPEERS) + 1;
-	status = p_reconnect(&peers[peer], &client, cookie, &reconnect_res, blob);
+	status = p_reconnect(&peers[peer], &client, cookie, NULL, &reconnect_res, blob);
 	if (status == TNL_OK)
 		id = add_handle(peer, reconnect_res.handle);
 	printf("reconnect p%d c%llu k%llu -> %s", peer,

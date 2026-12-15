@@ -12,8 +12,10 @@ pub fn durable_opened(_client: &Key, _cookie: u64, _blob: &[u8], _owner_data: &[
 #[inline]
 pub fn durable_orphaned(_client: &Key, _cookie: u64) {}
 
+/// `owner_data` is the owner data that replaces the orphan's, or None when
+/// the open keeps it (S6.4).
 #[inline]
-pub fn durable_reconnected(_client: &Key, _cookie: u64) {}
+pub fn durable_reconnected(_client: &Key, _cookie: u64, _owner_data: Option<&[u8]>) {}
 
 #[inline]
 pub fn durable_gone(_client: &Key, _cookie: u64) {}

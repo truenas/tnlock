@@ -407,7 +407,7 @@ int reconnect(struct peer *proc, uint64_t key, uint64_t cookie,
 {
 	tnl_key client = ckey(key);
 
-	return p_reconnect(proc, &client, cookie, reconnect_res, NULL);
+	return p_reconnect(proc, &client, cookie, NULL, reconnect_res, NULL);
 }
 
 struct test {
@@ -491,6 +491,7 @@ static const struct test tests[] = {
 	TEST(reconnect, 0),
 	TEST(no_handle, 0),
 	TEST(owner_data, 0),
+	TEST(reconnect_owner_data, 0),
 	TEST(reconnect_breaking, 10000),
 	TEST(orphan_expiry, 0),
 	TEST(death_cleanup, 0),

@@ -379,13 +379,21 @@ fn a_durable_open_outlives_its_owner_and_comes_back() {
         (&b"record"[..], &b"request 3"[..])
     );
     // A cookie names an open only within its protocol (S6.1).
-    assert!(matches!(ctx.reconnect(KIND_SMB2, &client, 5), Err(Error::NotFound)));
-    let back = ctx.reconnect(KIND_NFS4, &client, 5).expect("reconnect");
+    assert!(matches!(ctx.reconnect(KIND_SMB2, &client, 5, None), Err(Error::NotFound)));
+    // The reconnect gives the open new owner data, and its result holds the
+    // orphan's (S6.4).
+    let back = ctx.reconnect(KIND_NFS4, &client, 5, Some(b"request 4")).expect("reconnect");
     assert_eq!(
         (back.file, back.blob.as_slice(), back.owner_data.as_slice()),
         (file_id, &b"record"[..], &b"request 3"[..])
     );
     assert_eq!(ctx.file_info(&file_id).expect("info").orphans, 0);
+    // Dropping the context ends the owner again, and the orphan keeps the
+    // new owner data.
+    drop(ctx);
+    let mut ctx = region.attach();
+    assert_eq!(ctx.orphan_get(KIND_NFS4, &client, 5).expect("orphan").owner_data, b"request 4");
+    let back = ctx.reconnect(KIND_NFS4, &client, 5, None).expect("reconnect");
     ctx.close(back.handle).expect("close");
 }
 

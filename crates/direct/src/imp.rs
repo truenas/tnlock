@@ -1437,6 +1437,7 @@ pub unsafe extern "C" fn tnl_reconnect(
     kind: u32,
     client: *const Key,
     cookie: u64,
+    new_owner_data: *const Datum,
     res: *mut ReconnectRes,
 ) -> c_int {
     let _window = Window::open();
@@ -1460,6 +1461,18 @@ pub unsafe extern "C" fn tnl_reconnect(
     if client.is_null() {
         return -libc::EINVAL;
     }
+    // S6.5: new owner data is bounded as an open's is, and NULL keeps the
+    // orphan's.
+    let new_owner_data: Option<&[u8]> = match unsafe { new_owner_data.as_ref() } {
+        None => None,
+        Some(datum) if datum.len == 0 => Some(&[]),
+        Some(datum) if datum.len as usize > OWNER_DATA_MAX || datum.data.is_null() => {
+            return TNL_INVALID;
+        }
+        Some(datum) => {
+            Some(unsafe { std::slice::from_raw_parts(datum.data as *const u8, datum.len as usize) })
+        }
+    };
     let engine = eng(context);
     context.tick();
     let blob = if result.blob.is_null() {
@@ -1488,6 +1501,7 @@ pub unsafe extern "C" fn tnl_reconnect(
         kind,
         unsafe { &*client },
         cookie,
+        new_owner_data,
         result,
         blob,
         owner_data,

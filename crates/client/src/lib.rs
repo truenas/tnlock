@@ -677,8 +677,16 @@ impl Ctx {
     }
 
     /// Takes back the orphan of the durable open of protocol `kind` that
-    /// `client` made with `cookie` (S6.4).
-    pub fn reconnect(&mut self, kind: u32, client: &Key, cookie: u64) -> Result<Reconnected> {
+    /// `client` made with `cookie` (S6.4). With `new_owner_data`, the open
+    /// keeps it in place of the orphan's owner data (S6.5). The result holds
+    /// the orphan's blob and owner data.
+    pub fn reconnect(
+        &mut self,
+        kind: u32,
+        client: &Key,
+        cookie: u64,
+        new_owner_data: Option<&[u8]>,
+    ) -> Result<Reconnected> {
         let mut blob = [MaybeUninit::<u8>::uninit(); BLOB_MAX];
         let mut owner_data = [MaybeUninit::<u8>::uninit(); OWNER_DATA_MAX];
         let mut res = ReconnectRes {
@@ -688,7 +696,12 @@ impl Ctx {
             owner_data: owner_data.as_mut_ptr().cast::<c_void>(),
             ..ReconnectRes::default()
         };
-        check(unsafe { ffi::tnl_reconnect(self.as_mut_ptr(), kind, client, cookie, &mut res) })?;
+        let new_owner_data = new_owner_data.map(Datum::of);
+        let new_owner_ptr =
+            new_owner_data.as_ref().map_or(std::ptr::null(), |datum| datum as *const Datum);
+        check(unsafe {
+            ffi::tnl_reconnect(self.as_mut_ptr(), kind, client, cookie, new_owner_ptr, &mut res)
+        })?;
         let len = (res.blob_len as usize).min(BLOB_MAX);
         let owner_len = (res.owner_len as usize).min(OWNER_DATA_MAX);
         Ok(Reconnected {

@@ -544,8 +544,10 @@ impl<P: Platform> Engine<P> {
         let index = open_slot.grant.load(Relaxed);
         self.link_ok(log, site::OPEN_GRANT, TABLE_GRANT, index).then(|| (index, self.grant(index)))
     }
-    /// The blob of open slot `open_slot`, bounded as `open_grant` is.
-    #[inline]
+    /// The blob of open slot `open_slot`, bounded as `open_grant` is. It is
+    /// always inlined, since an out-of-line copy would move all the code laid
+    /// out after it, the hot entry points too.
+    #[inline(always)]
     pub fn open_blob(&self, log: u32, open_slot: &OpenSlot) -> Option<&BlobSlot> {
         let index = open_slot.blob.load(Relaxed);
         self.link_ok(log, site::OPEN_BLOB, TABLE_BLOB, index).then(|| self.blob(index))

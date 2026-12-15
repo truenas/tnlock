@@ -1161,17 +1161,21 @@ follows.
   streams, or as the last open of a delete-pending stream, the delete
   passes to the context that `tnl_delete_ctx()` registered, or goes. Only
   `tnl_fsid_revoke()` purges without either (S11.6).
-- S6.4 `tnl_reconnect(kind, client, cookie)` finds the orphan by its
-  protocol (`TNL_KIND_*`), `client` and `cookie`, on any file. An
-  unknown `kind` gives `TNL_INVALID`. `tnl_orphan_get(kind, client,
-  cookie, blob, &len, owner_data, &owner_len)` finds the same orphan,
-  copies its blob and its owner data (S6.5), each as `tnl_rec_get()`
-  copies a value (S8.3), and leaves it an orphan. A NULL `owner_len`
-  asks for no owner data. A server checks the user who made the open
-  from them before it reconnects. MS-SMB2 3.3.5.9.7 fails another user's
-  reconnect with STATUS_ACCESS_DENIED and keeps the open. The reconnect
-  returns a new handle owned by the caller, the file id, the grant state
-  and epoch, the blob and the owner data. MS-SMB2 3.3.4.7 sends one
+- S6.4 `tnl_reconnect(kind, client, cookie, new_owner_data)` finds the
+  orphan by its protocol (`TNL_KIND_*`), `client` and `cookie`, on any
+  file. An unknown `kind` gives `TNL_INVALID`. `tnl_orphan_get(kind,
+  client, cookie, blob, &len, owner_data, &owner_len)` finds the same
+  orphan, copies its blob and its owner data (S6.5), each as
+  `tnl_rec_get()` copies a value (S8.3), and leaves it an orphan. A NULL
+  `owner_len` asks for no owner data. A server checks the user who made
+  the open from them before it reconnects. MS-SMB2 3.3.5.9.7 fails
+  another user's reconnect with STATUS_ACCESS_DENIED and keeps the open.
+  The reconnect returns a new handle owned by the caller, the file id,
+  the grant state and epoch, the blob and the owner data. A
+  `new_owner_data` that is not NULL replaces the owner data from then
+  on, and the result still gives the orphan's. Owner data past
+  `TNL_OWNER_DATA_MAX`, or a NULL pointer with a length, gives
+  `TNL_INVALID` and leaves the orphan. MS-SMB2 3.3.4.7 sends one
   notification per break, and looks for a connection among the lease's
   opens (Lease.LeaseOpens). So a home that holds a live open of the
   grant keeps it. If the home has ended, or holds no live open of the
@@ -1198,8 +1202,10 @@ follows.
   state for the open, for example the request that made it. A longer
   blob or owner data, or a NULL pointer with a length, gives
   `TNL_INVALID`. `tnl_reconnect()` and `tnl_orphan_get()` return both
-  (S6.4). Listings show the owner data (S11.2), so that a process that
-  restarts finds its state for each orphan it left.
+  (S6.4). A reconnect may replace the owner data, for example with the
+  request that took the open back (S6.4). Listings show the owner data
+  (S11.2), so that a process that restarts finds its state for each
+  orphan it left.
 - S6.6 Courtesy orphans. When an NFS4 client's lease expires, its server
   may keep the client's state, but a conflicting request must not wait
   for it (RFC 8881 8.4.3). `tnl_orphan_expired(handle)` makes the open

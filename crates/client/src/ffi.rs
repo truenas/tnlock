@@ -95,6 +95,7 @@ extern "C" {
         kind: u32,
         client: *const Key,
         cookie: u64,
+        new_owner_data: *const Datum,
         res: *mut ReconnectRes,
     ) -> c_int;
     pub fn tnl_orphan_get(

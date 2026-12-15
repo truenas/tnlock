@@ -128,14 +128,14 @@ void t_kind_keys(void)
 	peer_kill(old);
 	EQ(ctx_orphans_until(ctx, &file, 1, 3000, 1), 1);
 	memset(&reconnect_res, 0, sizeof(reconnect_res));
-	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client, 5, &reconnect_res), TNL_NOT_FOUND);
+	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client, 5, NULL, &reconnect_res), TNL_NOT_FOUND);
 	EQ(api.purge_orphan(ctx, TNL_KIND_SMB2, &client, 5), TNL_NOT_FOUND);
 	EQ(api.orphan_get(ctx, TNL_KIND_NFS4, &client, 5, buf, &len, NULL, NULL), TNL_OK);
 	EXPECT(len == 5 && memcmp(buf, "owner", 5) == 0, "the orphan's blob");
 	EQ(api.file_info(ctx, &file, &file_info), TNL_OK);
 	EQ(file_info.orphans, 1);
 	memset(&reconnect_res, 0, sizeof(reconnect_res));
-	EQ(api.reconnect(ctx, TNL_KIND_NFS4, &client, 5, &reconnect_res), TNL_OK);
+	EQ(api.reconnect(ctx, TNL_KIND_NFS4, &client, 5, NULL, &reconnect_res), TNL_OK);
 	EQ(api.close(ctx, reconnect_res.handle, NULL), TNL_OK);
 	api.detach(ctx);
 }
@@ -764,12 +764,12 @@ void t_courtesy(void)
 	EQ(p_orphan_expired(smb, handle), TNL_NOT_FOUND);
 	EQ(p_orphan_expired(nfs, handle), TNL_OK);
 	/* The client comes back first and holds the file again. */
-	EQ(p_reconnect(nfs, &client, 30, &reconnect_res, NULL), TNL_OK);
+	EQ(p_reconnect(nfs, &client, 30, NULL, &reconnect_res, NULL), TNL_OK);
 	EQ(p_open(smb, 0, &req_write, &res), TNL_SHARING_VIOLATION);
 	EQ(p_orphan_expired(nfs, reconnect_res.handle), TNL_OK);
 	/* Then another client needs the file first. */
 	EQ(p_open(smb, 0, &req_write, &res), TNL_OK);
-	EQ(p_reconnect(nfs, &client, 30, &reconnect_res, NULL), TNL_NOT_FOUND);
+	EQ(p_reconnect(nfs, &client, 30, NULL, &reconnect_res, NULL), TNL_NOT_FOUND);
 }
 
 /* S6.7 (RFC 8881 8.4.2.1): the end of grace purges the orphans of the

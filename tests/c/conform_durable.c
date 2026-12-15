@@ -292,12 +292,12 @@ void t_reconnect(void)
 	req_duplicate.flags = TNL_OPEN_DURABLE;
 	req_duplicate.cookie = 11;
 	EQ(p_open(peer_a, 0, &req_duplicate, &res), TNL_EXISTS);
-	EQ(p_reconnect(peer_b, &client1, 11, &reconnect_res, blob), TNL_EXISTS);
+	EQ(p_reconnect(peer_b, &client1, 11, NULL, &reconnect_res, blob), TNL_EXISTS);
 	peer_kill(peer_a);
 	WAIT_UNTIL(2000, orphans(peer_b, 32) == 1);
-	EQ(p_reconnect(peer_b, &client2, 11, &reconnect_res2, blob), TNL_NOT_FOUND);
-	WAIT_UNTIL(2000,
-		   (status = p_reconnect(peer_b, &client1, 11, &reconnect_res, blob)) == TNL_OK);
+	EQ(p_reconnect(peer_b, &client2, 11, NULL, &reconnect_res2, blob), TNL_NOT_FOUND);
+	WAIT_UNTIL(2000, (status = p_reconnect(peer_b, &client1, 11, NULL, &reconnect_res,
+						 blob)) == TNL_OK);
 	EQ(status, TNL_OK);
 	if (status != TNL_OK)
 		return;
@@ -309,8 +309,8 @@ void t_reconnect(void)
 	EXPECT(memcmp(blob, "hello-durable", 13) == 0, "blob differs");
 	EXPECT(reconnect_res.handle != 0, "no handle");
 	EQ(p_close(peer_b, 0, reconnect_res.handle, NULL), TNL_OK);
-	EQ(p_reconnect(peer_b, &client1, 11, &reconnect_res, blob), TNL_NOT_FOUND);
-	EQ(p_reconnect(peer_b, &client1, 12345, &reconnect_res, blob), TNL_NOT_FOUND);
+	EQ(p_reconnect(peer_b, &client1, 11, NULL, &reconnect_res, blob), TNL_NOT_FOUND);
+	EQ(p_reconnect(peer_b, &client1, 12345, NULL, &reconnect_res, blob), TNL_NOT_FOUND);
 }
 
 /* Fills res as a caller's result might be after an earlier call, by a
@@ -522,7 +522,7 @@ void t_owner_data(void)
 	reconnect_res.blob_len = sizeof(blob);
 	reconnect_res.owner_data = small;
 	reconnect_res.owner_len = sizeof(small);
-	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client9, 80, &reconnect_res), TNL_TOO_BIG);
+	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client9, 80, NULL, &reconnect_res), TNL_TOO_BIG);
 	EXPECT(reconnect_res.handle == 0 && reconnect_res.blob_len == 6 &&
 	       reconnect_res.owner_len == 12, "TNL_TOO_BIG gave handle %#llx, sizes %u and %u",
 	       (unsigned long long)reconnect_res.handle, reconnect_res.blob_len,
@@ -531,9 +531,109 @@ void t_owner_data(void)
 	reconnect_res.blob_len = sizeof(blob);
 	reconnect_res.owner_data = owner;
 	reconnect_res.owner_len = sizeof(owner);
-	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client9, 80, &reconnect_res), TNL_OK);
+	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client9, 80, NULL, &reconnect_res), TNL_OK);
 	EXPECT(reconnect_res.blob_len == 6 && reconnect_res.owner_len == 12 &&
 	       memcmp(owner, "slot 3 seq 9", 12) == 0, "the reconnect's owner data");
+	if (reconnect_res.handle != 0)
+		EQ(api.close(ctx, reconnect_res.handle, NULL), TNL_OK);
+	api.detach(ctx);
+}
+
+struct owner_lens {
+	int opens;
+	uint64_t bytes;
+};
+
+static int owner_lens_cb(const tnl_open_info *open_info, void *arg)
+{
+	struct owner_lens *lens = arg;
+
+	lens->opens++;
+	lens->bytes += open_info->owner_data.len;
+	return 0;
+}
+
+/* S6.4, S6.5: a reconnect may give the open new owner data, and its result
+ * still gives the orphan's. The orphan that the reconnecting process leaves
+ * keeps the new owner data, and a reconnect without any keeps it. Empty
+ * owner data clears it. Owner data past its maximum, or a NULL pointer with
+ * a length, is refused and leaves the orphan. */
+void t_reconnect_owner_data(void)
+{
+	struct peer *peer_a = start(), *peer_b = start(), *peer_c = start();
+	treq req = oreq(39, TNL_READ, SHARE_ALL);
+	tnl_fileid file = fid(39);
+	tnl_key client10 = ckey(10);
+	tnl_datum new_owner = { .data = "reconnect 2", .len = 11 };
+	tnl_reconnect_res reconnect_res;
+	tnl_open_res res;
+	struct owner_lens lens = { 0 };
+	tnl_ctx *ctx = NULL;
+	char blob[16], owner[TNL_OWNER_DATA_MAX + 1];
+	uint32_t len, owner_len;
+
+	if (peer_a == NULL || peer_b == NULL || peer_c == NULL)
+		return;
+	if ((ctx = own_ctx(api.orphan_get != NULL && api.file_opens != NULL,
+			   "tnl_orphan_get and tnl_file_opens")) == NULL)
+		return;
+	req.client = client10;
+	req.flags = TNL_OPEN_DURABLE | TNL_OPEN_PERSIST;
+	req.cookie = 82;
+	req.blob = "record";
+	req.blob_len = 6;
+	req.owner_data = "open 1";
+	req.owner_data_len = 6;
+	EQ(p_open(peer_a, 0, &req, &res), TNL_OK);
+	peer_kill(peer_a);
+	EQ(ctx_orphans_until(ctx, &file, 1, 2000, 0), 1);
+	/* Owner data past its maximum, or a NULL pointer with a length, is
+	 * refused, and the orphan stays. */
+	memset(owner, 'o', sizeof(owner));
+	memset(&reconnect_res, 0, sizeof(reconnect_res));
+	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client10, 82,
+			 &(tnl_datum){ .data = owner, .len = TNL_OWNER_DATA_MAX + 1 },
+			 &reconnect_res), TNL_INVALID);
+	EQ(reconnect_res.handle, 0);
+	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client10, 82, &(tnl_datum){ .data = NULL, .len = 4 },
+			 &reconnect_res), TNL_INVALID);
+	/* peer_b takes the orphan back with new owner data. The result gives
+	 * the orphan's blob and the size of its owner data. */
+	EQ(p_reconnect(peer_b, &client10, 82, &new_owner, &reconnect_res, blob), TNL_OK);
+	EXPECT(reconnect_res.blob_len == 6 && memcmp(blob, "record", 6) == 0 &&
+	       reconnect_res.owner_len == 6, "the reconnect gave a blob of %u and owner data of %u",
+	       reconnect_res.blob_len, reconnect_res.owner_len);
+	peer_kill(peer_b);
+	EQ(ctx_orphans_until(ctx, &file, 1, 2000, 0), 1);
+	len = sizeof(blob);
+	owner_len = sizeof(owner);
+	EQ(api.orphan_get(ctx, TNL_KIND_SMB2, &client10, 82, blob, &len, owner, &owner_len),
+	   TNL_OK);
+	EXPECT(len == 6 && memcmp(blob, "record", 6) == 0 && owner_len == 11 &&
+	       memcmp(owner, "reconnect 2", 11) == 0, "the orphan's blob and new owner data");
+	/* A reconnect without new owner data keeps it. */
+	EQ(p_reconnect(peer_c, &client10, 82, NULL, &reconnect_res, NULL), TNL_OK);
+	peer_kill(peer_c);
+	EQ(ctx_orphans_until(ctx, &file, 1, 2000, 0), 1);
+	len = sizeof(blob);
+	owner_len = sizeof(owner);
+	EQ(api.orphan_get(ctx, TNL_KIND_SMB2, &client10, 82, blob, &len, owner, &owner_len),
+	   TNL_OK);
+	EXPECT(owner_len == 11 && memcmp(owner, "reconnect 2", 11) == 0,
+	       "a reconnect without new owner data kept %u bytes", owner_len);
+	/* Empty owner data clears it, and the result still gives the old. */
+	memset(owner, 0, sizeof(owner));
+	memset(&reconnect_res, 0, sizeof(reconnect_res));
+	reconnect_res.owner_data = owner;
+	reconnect_res.owner_len = sizeof(owner);
+	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client10, 82, &(tnl_datum){ .data = NULL, .len = 0 },
+			 &reconnect_res), TNL_OK);
+	EXPECT(reconnect_res.owner_len == 11 && memcmp(owner, "reconnect 2", 11) == 0,
+	       "the reconnect gave %u bytes of owner data", reconnect_res.owner_len);
+	EQ(api.file_opens(ctx, &file, owner_lens_cb, &lens), TNL_OK);
+	EXPECT(lens.opens == 1 && lens.bytes == 0,
+	       "listing: %d opens with %llu bytes of owner data", lens.opens,
+	       (unsigned long long)lens.bytes);
 	if (reconnect_res.handle != 0)
 		EQ(api.close(ctx, reconnect_res.handle, NULL), TNL_OK);
 	api.detach(ctx);
@@ -647,7 +747,7 @@ void t_orphan_locks(void)
 	EQ(p_open(peer_b, 0, &req, &res_b), TNL_OK);
 	EQ(p_io_check(peer_b, res_b.handle, res_b.handle, 0, 10, 1), TNL_LOCK_CONFLICT);
 	EQ(p_io_check(peer_b, res_b.handle, res_b.handle, 5, 1, 0), TNL_LOCK_CONFLICT);
-	EQ(p_reconnect(peer_c, &client1, 9, &reconnect_res, NULL), TNL_OK);
+	EQ(p_reconnect(peer_c, &client1, 9, NULL, &reconnect_res, NULL), TNL_OK);
 	EQ(p_io_check(peer_b, res_b.handle, res_b.handle, 0, 10, 1), TNL_LOCK_CONFLICT);
 	lock = (tnl_lock_req){ .handle = reconnect_res.handle, .owner = owner, .off = 0,
 			       .len = 10 };

@@ -129,7 +129,7 @@ struct api {
 	int (*lock_test_file)(tnl_ctx *, const tnl_fileid *,
 			      const tnl_lock_req *, tnl_lock_req *);
 	int (*reconnect)(tnl_ctx *, uint32_t, const tnl_key *, uint64_t,
-			 tnl_reconnect_res *);
+			 const tnl_datum *, tnl_reconnect_res *);
 	/* orphan_get and token_wait are NULL when the library lacks them.
 	 * api_load() requires reconnect and the calls after these two. */
 	int (*orphan_get)(tnl_ctx *, uint32_t, const tnl_key *, uint64_t,
@@ -290,8 +290,9 @@ int p_break_extend(struct peer *proc, const tnl_fileid *file_id,
 		   const tnl_key *client, const tnl_key *lease, uint32_t ms);
 int p_orphan_expired(struct peer *proc, uint64_t handle);
 int p_grace_end(struct peer *proc, uint32_t kind, uint64_t *purged);
+/* A NULL owner_data keeps the orphan's (S6.4). */
 int p_reconnect(struct peer *proc, const tnl_key *client, uint64_t cookie,
-		tnl_reconnect_res *res, void *blob);
+		const tnl_datum *owner_data, tnl_reconnect_res *res, void *blob);
 int p_lock(struct peer *proc, const tnl_lock_req *req, uint64_t *token);
 /* A NULL conflict passes NULL. Otherwise the conflict has 0xa5 bytes
  * wherever the library wrote none. */
