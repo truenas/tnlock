@@ -92,6 +92,59 @@ fn posted_open(engine: &SimEngine, roles: &Roles, ino: u64, blob_len: usize) -> 
     (found.status, get::<OpenRes>(&found.words, FIRST_RESULT))
 }
 
+/// Posts an open of file `ino` with a blob, a path, a tag and `owner_len`
+/// bytes of owner data, laid out as tnl_open posts them (imp.rs).
+fn posted_open_with_owner_data(
+    engine: &SimEngine,
+    roles: &Roles,
+    ino: u64,
+    owner_len: usize,
+) -> (i32, OpenRes) {
+    let mut req = oreq(ino, TNL_READ, 7);
+    let (blob, path, tag): (&[u8], &[u8], &[u8]) = (b"record", b"/share/posted", b"tag");
+    req.blob_len = blob.len() as u32;
+    let stripe = engine.file_place(&req.file).1;
+    let found = served(engine, roles, stripe, OPCODE_OPEN, &|message: &mut Payload| {
+        put(&mut message.words, 0, &req);
+        message.words[NAMES_WORD] =
+            lens_pack(path.len(), tag.len()) as u64 | (owner_len as u64) << 32;
+        let names_end = blob.len() + path.len() + tag.len();
+        message.data[..blob.len()].copy_from_slice(blob);
+        message.data[blob.len()..blob.len() + path.len()].copy_from_slice(path);
+        message.data[blob.len() + path.len()..names_end].copy_from_slice(tag);
+        message.data[names_end..names_end + owner_len].fill(9);
+    })
+    .expect("no combiner ran the open");
+    (found.status, get::<OpenRes>(&found.words, FIRST_RESULT))
+}
+
+/// S6.5: a combiner stores the owner data that follows a posted open's blob,
+/// path and tag, and listings show it whole. Owner data past OWNER_DATA_MAX
+/// gets the engine's refusal.
+#[test]
+fn a_posted_open_keeps_its_owner_data() {
+    let region = env("mbox-owner");
+    let engine = &region.engine;
+    let roles = roles(engine);
+    let (status, res) = posted_open_with_owner_data(engine, &roles, 5, OWNER_DATA_MAX);
+    assert_eq!(status, TNL_OK);
+    assert_ne!(res.handle, 0);
+    let bytes = |datum: &Datum| {
+        unsafe { std::slice::from_raw_parts(datum.data as *const u8, datum.len as usize) }.to_vec()
+    };
+    let mut shown = None;
+    let status = engine.file_list(&roles.holder, &fid(5), LIST_OPENS, &mut |list| {
+        let open = unsafe { &*list.opens };
+        shown = Some((bytes(&open.path), bytes(&open.tag), bytes(&open.owner_data)));
+        0
+    });
+    assert_eq!(status, TNL_OK);
+    assert_eq!(shown, Some((b"/share/posted".to_vec(), b"tag".to_vec(), vec![9; OWNER_DATA_MAX])));
+    let (status, res) = posted_open_with_owner_data(engine, &roles, 6, OWNER_DATA_MAX + 1);
+    assert_eq!((status, res.handle), (TNL_INVALID, 0));
+    engine.check().unwrap();
+}
+
 /// A blob past BLOB_MAX that fits the mailbox's data area reaches the
 /// engine whole, and the engine refuses it as it refuses the same open
 /// made directly. A blob past the data area is refused too.
@@ -110,6 +163,7 @@ fn a_posted_open_with_too_long_a_blob_gets_the_engines_refusal() {
         &mut direct.scratch,
         &req,
         &blob,
+        &[],
         &tnl_core::names::Names::NONE,
         &mut res,
     );

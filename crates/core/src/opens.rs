@@ -25,6 +25,22 @@ pub enum Step {
     Renaming(u64),
 }
 
+/// What an open keeps for its servers (S6.5): the blob, and the owner data.
+/// The open path takes the two by reference as one argument, which is one
+/// register where the blob alone took two.
+#[derive(Clone, Copy, Default)]
+pub struct Kept<'a> {
+    pub blob: &'a [u8],
+    pub owner_data: &'a [u8],
+}
+
+impl Kept<'_> {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.blob.is_empty() && self.owner_data.is_empty()
+    }
+}
+
 /// The open_state bits that give an open's protocol. An SMB2 open has neither,
 /// an NFS4 open has OPEN_STATE_NFS4 and a LOCAL open has OPEN_STATE_LOCAL.
 pub const KIND_BITS: u8 = OPEN_STATE_NFS4 | OPEN_STATE_LOCAL;
@@ -239,27 +255,31 @@ impl<P: Platform> Engine<P> {
         blob: &[u8],
         res: &mut OpenRes,
     ) -> i32 {
-        self.open_ext(caller, scratch, args, blob, &Names::NONE, res)
+        self.open_ext(caller, scratch, args, blob, &[], &Names::NONE, res)
     }
 
-    /// tnl_open with a path and a tag (S11.1), which the caller has
-    /// checked against their maxima, for an open given by value.
+    /// tnl_open with owner data (S6.5), and with a path and a tag (S11.1),
+    /// which the caller has checked against their maxima, for an open given
+    /// by value.
+    #[allow(clippy::too_many_arguments)]
     pub fn open_ext(
         &self,
         caller: &Caller,
         scratch: &mut Scratch,
         args: &OpenArgs,
         blob: &[u8],
+        owner_data: &[u8],
         names: &Names<'_>,
         res: &mut OpenRes,
     ) -> i32 {
         let (req, kind_args) = args.split();
-        self.open_req(caller, scratch, &req, &kind_args, blob, names, res)
+        self.open_req(caller, scratch, &req, &kind_args, &Kept { blob, owner_data }, names, res)
     }
 
     /// tnl_open of request `req`, with the kind's part `args` that req.rs made
-    /// (S3.0). The request is read in place. It is its own argument, so that
-    /// the compiler knows nothing else writes it.
+    /// (S3.0), and the blob and owner data `kept`. The request is read in
+    /// place. It is its own argument, so that the compiler knows nothing else
+    /// writes it.
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     pub fn open_req(
@@ -268,7 +288,7 @@ impl<P: Platform> Engine<P> {
         scratch: &mut Scratch,
         req: &OpenReq,
         args: &KindArgs,
-        blob: &[u8],
+        kept: &Kept<'_>,
         names: &Names<'_>,
         res: &mut OpenRes,
     ) -> i32 {
@@ -276,7 +296,8 @@ impl<P: Platform> Engine<P> {
         if args.access & !ACC_VALID != 0
             || args.share & !RWD_BITS != 0
             || args.flags & !OPEN_FLAGS != 0
-            || blob.len() > BLOB_MAX
+            || kept.blob.len() > BLOB_MAX
+            || kept.owner_data.len() > OWNER_DATA_MAX
         {
             return TNL_INVALID;
         }
@@ -303,7 +324,7 @@ impl<P: Platform> Engine<P> {
         };
         let access = Acc { access_bits, kept_bits, classes, mask: args.access };
         if args.flags & OPEN_IO != 0 {
-            return self.io_open(caller, scratch, req, args, access, blob, names, res);
+            return self.io_open(caller, scratch, req, args, access, kept, names, res);
         }
         for _ in 0..RETRIES {
             let step = 'step: {
@@ -316,7 +337,7 @@ impl<P: Platform> Engine<P> {
                     }
                 }
                 let step =
-                    self.open_once(caller, scratch, req, args, access, blob, res, durable, names);
+                    self.open_once(caller, scratch, req, args, access, kept, res, durable, names);
                 self.flush(caller, scratch);
                 step
             };
@@ -682,7 +703,7 @@ impl<P: Platform> Engine<P> {
         req: &OpenReq,
         args: &KindArgs,
         access: Acc,
-        blob: &[u8],
+        kept: &Kept<'_>,
         res: &mut OpenRes,
         durable: bool,
         names: &Names<'_>,
@@ -945,7 +966,7 @@ impl<P: Platform> Engine<P> {
         }
         res.handle = make_handle(open, file, gen);
         // From here a failure clears the result. No handle survives one (S1.4).
-        if !blob.is_empty() {
+        if !kept.is_empty() {
             let new_blob = txn.alloc(TABLE_BLOB);
             if new_blob == 0 {
                 txn.done();
@@ -953,8 +974,14 @@ impl<P: Platform> Engine<P> {
                 return Step::Done(-libc::ENOSPC);
             }
             let blob_slot = self.blob(new_blob);
-            blob_slot.len.store(blob.len() as u32, Relaxed);
-            blob_slot.data.write_at(0, blob);
+            blob_slot.len.store(kept.blob.len() as u32, Relaxed);
+            blob_slot.owner_len.store(kept.owner_data.len() as u32, Relaxed);
+            if !kept.blob.is_empty() {
+                blob_slot.data.write_at(0, kept.blob);
+            }
+            if !kept.owner_data.is_empty() {
+                blob_slot.owner_data.write_at(0, kept.owner_data);
+            }
             self.open_s(open).blob.store(new_blob, Relaxed);
         }
         if !names.is_empty() && !self.names_set(&mut txn, open, names.path, names.tag) {
@@ -973,7 +1000,7 @@ impl<P: Platform> Engine<P> {
                 *res = OpenRes::default();
                 return Step::Done(result);
             }
-            crate::backend::durable_opened(&req.client, req.cookie, blob);
+            crate::backend::durable_opened(&req.client, req.cookie, kept.blob, kept.owner_data);
         }
         if !txn.done() {
             // The transaction rolled back, so the cookie entry made above
@@ -1742,11 +1769,11 @@ impl<P: Platform> Engine<P> {
         req: &OpenReq,
         args: &KindArgs,
         access: Acc,
-        blob: &[u8],
+        kept: &Kept<'_>,
         names: &Names<'_>,
         res: &mut OpenRes,
     ) -> i32 {
-        if !blob.is_empty() {
+        if !kept.is_empty() {
             return TNL_INVALID;
         }
         for _ in 0..RETRIES {
@@ -2195,20 +2222,24 @@ impl<P: Platform> Engine<P> {
         cookie: u64,
         res: &mut ReconnectRes,
         blob: Option<&mut [u8]>,
+        owner_data: Option<&mut [u8]>,
     ) -> i32 {
         let Some(bits) = kind_bits(kind) else {
             return TNL_INVALID;
         };
-        let capacity = res.blob_len as usize;
+        let (capacity, owner_capacity) = (res.blob_len as usize, res.owner_len as usize);
         let (mut txn, open, gen, file) =
             match self.lock_orphan(caller, scratch, bits, client, cookie) {
                 Ok(locked) => locked,
                 Err(status) => return status,
             };
         let open_slot = self.open_s(open);
-        let blob_len = self.blob_len(txn.log(), open_slot);
-        if blob.is_some() && capacity < blob_len {
+        let (blob_len, owner_len) = self.stored_lens(txn.log(), open_slot);
+        if blob.is_some() && capacity < blob_len
+            || owner_data.is_some() && owner_capacity < owner_len
+        {
             res.blob_len = blob_len as u32;
+            res.owner_len = owner_len as u32;
             txn.done();
             self.flush(caller, scratch);
             return TNL_TOO_BIG;
@@ -2263,30 +2294,53 @@ impl<P: Platform> Engine<P> {
         res.file = file_slot.id.get();
         res.handle = make_handle(open, file, gen);
         res.blob_len = blob_len as u32;
-        if let Some(out) = blob {
-            if blob_len > 0 {
-                if let Some(blob_slot) = self.open_blob(txn.log(), open_slot) {
-                    out[..blob_len].copy_from_slice(&blob_slot.data.bytes()[..blob_len]);
-                }
-            }
-        }
+        res.owner_len = owner_len as u32;
+        self.copy_stored(txn.log(), open_slot, (blob_len, owner_len), blob, owner_data);
         crate::backend::durable_reconnected(client, cookie);
         txn.count(COUNT_RECLAIMED);
         self.end_txn(txn, caller, scratch, TNL_OK)
     }
 
-    /// The length of the blob of open `open_slot`, or 0 for none. A region
-    /// word could say more than the BLOB_MAX bytes the slot holds, so the
-    /// length is cut there. Context `log` counts a refusal.
-    fn blob_len(&self, log: u32, open_slot: &OpenSlot) -> usize {
-        self.open_blob(log, open_slot)
-            .map_or(0, |blob_slot| (blob_slot.len.load(Relaxed) as usize).min(BLOB_MAX))
+    /// The lengths of the blob and the owner data of open `open_slot`, 0 for
+    /// none. A region word could say more than the slot holds, so each
+    /// length is cut at its maximum. Context `log` counts a refusal.
+    fn stored_lens(&self, log: u32, open_slot: &OpenSlot) -> (usize, usize) {
+        self.open_blob(log, open_slot).map_or((0, 0), |blob_slot| {
+            (
+                (blob_slot.len.load(Relaxed) as usize).min(BLOB_MAX),
+                (blob_slot.owner_len.load(Relaxed) as usize).min(OWNER_DATA_MAX),
+            )
+        })
     }
 
-    /// tnl_orphan_get (S6.5) gives the blob of the orphan that `reconnect`
-    /// would take, and the orphan stays. A server checks the open's owner
-    /// from the blob first, since another user's reconnect fails and leaves
-    /// the open (MS-SMB2 3.3.5.9.7).
+    /// Copies the blob and the owner data of open `open_slot`, of the lengths
+    /// that `stored_lens` gave, into the buffers given, which hold them.
+    fn copy_stored(
+        &self,
+        log: u32,
+        open_slot: &OpenSlot,
+        (blob_len, owner_len): (usize, usize),
+        blob: Option<&mut [u8]>,
+        owner_data: Option<&mut [u8]>,
+    ) {
+        if blob_len == 0 && owner_len == 0 {
+            return;
+        }
+        let Some(blob_slot) = self.open_blob(log, open_slot) else {
+            return;
+        };
+        if let Some(out) = blob {
+            out[..blob_len].copy_from_slice(&blob_slot.data.bytes()[..blob_len]);
+        }
+        if let Some(out) = owner_data {
+            out[..owner_len].copy_from_slice(&blob_slot.owner_data.bytes()[..owner_len]);
+        }
+    }
+
+    /// tnl_orphan_get (S6.4) gives the blob and the owner data of the orphan
+    /// that `reconnect` would take, and the orphan stays. A server checks the
+    /// user who made the open from them first, since another user's
+    /// reconnect fails and leaves the open (MS-SMB2 3.3.5.9.7).
     #[allow(clippy::too_many_arguments)]
     pub fn orphan_get(
         &self,
@@ -2297,6 +2351,8 @@ impl<P: Platform> Engine<P> {
         cookie: u64,
         blob: Option<&mut [u8]>,
         len: &mut u32,
+        owner_data: Option<&mut [u8]>,
+        owner_len: &mut u32,
     ) -> i32 {
         let Some(bits) = kind_bits(kind) else {
             return TNL_INVALID;
@@ -2306,20 +2362,17 @@ impl<P: Platform> Engine<P> {
             Err(status) => return status,
         };
         let open_slot = self.open_s(open);
-        let blob_len = self.blob_len(txn.log(), open_slot);
-        let status = match blob {
-            Some(out) if out.len() < blob_len => TNL_TOO_BIG,
-            Some(out) => {
-                if blob_len > 0 {
-                    if let Some(blob_slot) = self.open_blob(txn.log(), open_slot) {
-                        out[..blob_len].copy_from_slice(&blob_slot.data.bytes()[..blob_len]);
-                    }
-                }
-                TNL_OK
-            }
-            None => TNL_OK,
+        let (blob_len, owner_data_len) = self.stored_lens(txn.log(), open_slot);
+        let status = if blob.as_ref().is_some_and(|out| out.len() < blob_len)
+            || owner_data.as_ref().is_some_and(|out| out.len() < owner_data_len)
+        {
+            TNL_TOO_BIG
+        } else {
+            self.copy_stored(txn.log(), open_slot, (blob_len, owner_data_len), blob, owner_data);
+            TNL_OK
         };
         *len = blob_len as u32;
+        *owner_len = owner_data_len as u32;
         txn.done();
         self.flush(caller, scratch);
         status

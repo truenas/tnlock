@@ -27,9 +27,10 @@ const _: () = assert!(std::mem::size_of::<OpenArgs>() <= FIRST_RESULT * 8);
 const _: () = assert!(FIRST_RESULT * 8 + std::mem::size_of::<OpenRes>() <= MBOX_WORDS * 8);
 const _: () = assert!((FIRST_RESULT + 1) * 8 + std::mem::size_of::<LockReq>() <= MBOX_WORDS * 8);
 
-/// The word of a posted open that carries its names' lengths. It is
-/// OpenArgs's `pad` and the 4 bytes after it, which `alloc_size`'s
-/// alignment leaves free.
+/// The word of a posted open that carries the lengths of its names and of
+/// its owner data. It is OpenArgs's `pad` and the 4 bytes after it, which
+/// `alloc_size`'s alignment leaves free. Its low 32 bits hold the names'
+/// lengths as `pad` does, and its high 32 bits the owner data's length.
 pub const NAMES_WORD: usize = std::mem::offset_of!(OpenArgs, pad) / 8;
 const _: () = assert!(
     std::mem::offset_of!(OpenArgs, pad) % 8 == 0
@@ -86,29 +87,42 @@ pub unsafe fn execute<P: Platform>(
     let status = match opcode {
         OPCODE_OPEN => {
             let mut req: OpenArgs = get(mbox_words, 0);
-            // The path and tag follow the blob. `pad` carries their lengths.
-            let (blob_len, path_len, tag_len) = (
+            // The path, the tag and the owner data follow the blob, and
+            // NAMES_WORD carries their lengths.
+            let (blob_len, path_len, tag_len, owner_len) = (
                 req.blob_len as usize,
                 crate::layout::lens_path(req.pad) as usize,
                 crate::layout::lens_tag(req.pad) as usize,
+                (mbox_words[NAMES_WORD] >> 32) as usize,
             );
             req.pad = 0;
             let mut result = OpenRes::default();
-            // Only the data area bounds the blob and the path here, so that
-            // the engine's own check refuses a blob past BLOB_MAX. The engine
-            // does not bound a tag, so this checks it as tnl_open does before
-            // it posts (imp.rs).
+            // Only the data area bounds the blob, the path and the owner data
+            // here, so that the engine's own checks refuse a blob past
+            // BLOB_MAX and owner data past OWNER_DATA_MAX. The engine does
+            // not bound a tag, so this checks it as tnl_open does before it
+            // posts (imp.rs).
             let status = if tag_len > TAG_MAX
                 || blob_len > data.len()
                 || path_len + tag_len > data.len() - blob_len
+                || owner_len > data.len() - blob_len - path_len - tag_len
             {
                 TNL_INVALID
             } else {
+                let names_end = blob_len + path_len + tag_len;
                 let names = Names {
                     path: &data[blob_len..blob_len + path_len],
-                    tag: &data[blob_len + path_len..blob_len + path_len + tag_len],
+                    tag: &data[blob_len + path_len..names_end],
                 };
-                engine.open_ext(caller, scratch, &req, &data[..blob_len], &names, &mut result)
+                engine.open_ext(
+                    caller,
+                    scratch,
+                    &req,
+                    &data[..blob_len],
+                    &data[names_end..names_end + owner_len],
+                    &names,
+                    &mut result,
+                )
             };
             put(mbox_words, FIRST_RESULT, &result);
             status

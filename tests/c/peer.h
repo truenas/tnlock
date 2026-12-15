@@ -55,6 +55,8 @@ typedef struct treq {
 	uint32_t path_len;
 	uint32_t tag_len;
 	uint64_t moves;		/* tnl_moves() before the lookup, or 0 */
+	const void *owner_data;
+	uint32_t owner_data_len;
 } treq;
 
 #define T_RECALL	0x10000u	/* the grant is an NFS4 delegation */
@@ -131,7 +133,7 @@ struct api {
 	/* orphan_get and token_wait are NULL when the library lacks them.
 	 * api_load() requires reconnect and the calls after these two. */
 	int (*orphan_get)(tnl_ctx *, uint32_t, const tnl_key *, uint64_t,
-			  void *, uint32_t *);
+			  void *, uint32_t *, void *, uint32_t *);
 	int (*token_wait)(tnl_ctx *, uint64_t, uint32_t *);
 	int (*lock)(tnl_ctx *, const tnl_lock_req *, uint64_t *,
 		    tnl_lock_req *);

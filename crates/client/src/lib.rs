@@ -35,12 +35,12 @@ pub use tnl_abi::{
     LIST_GRANTS, LIST_LOCKS, LIST_OPENS, LK_ALLOC, LK_EXCL, LK_MINE, LK_WAIT, LOCK_POSIX,
     LOCK_WINDOWS, NAME_CASELESS, NS_RESERVED, NS_SESSION, NS_SHARE, OI_BREAKING, OI_MINE,
     OI_ORPHAN, OPEN_ALLOC, OPEN_CREATED, OPEN_DELETE_ON_CLOSE, OPEN_DIR, OPEN_DURABLE, OPEN_IO,
-    OPEN_PERSIST, OPEN_POSIX, OPEN_RES_BREAKING, OPEN_SUPERSEDE, OPEN_TRUNCATE, OWNER_TAG_MAX,
-    PATH_MAX, PI_SELF, RECONNECT_BREAKING, REC_CREATE, REC_DURABLE, REC_MAX, REC_OWNED, TAG_MAX,
-    TNL_ACCESS_DENIED, TNL_BREAK_PENDING, TNL_BUSY, TNL_DELETE, TNL_DELETE_PENDING, TNL_EXISTS,
-    TNL_INVALID, TNL_LOCK_CONFLICT, TNL_MOVED, TNL_NOT_BREAKING, TNL_NOT_FOUND, TNL_NOT_LOCKED,
-    TNL_OK, TNL_RANGE, TNL_READ, TNL_RESOURCES, TNL_SHARING_VIOLATION, TNL_TOO_BIG,
-    TNL_UNAVAILABLE, TNL_WRITE,
+    OPEN_PERSIST, OPEN_POSIX, OPEN_RES_BREAKING, OPEN_SUPERSEDE, OPEN_TRUNCATE, OWNER_DATA_MAX,
+    OWNER_TAG_MAX, PATH_MAX, PI_SELF, RECONNECT_BREAKING, REC_CREATE, REC_DURABLE, REC_MAX,
+    REC_OWNED, TAG_MAX, TNL_ACCESS_DENIED, TNL_BREAK_PENDING, TNL_BUSY, TNL_DELETE,
+    TNL_DELETE_PENDING, TNL_EXISTS, TNL_INVALID, TNL_LOCK_CONFLICT, TNL_MOVED, TNL_NOT_BREAKING,
+    TNL_NOT_FOUND, TNL_NOT_LOCKED, TNL_OK, TNL_RANGE, TNL_READ, TNL_RESOURCES,
+    TNL_SHARING_VIOLATION, TNL_TOO_BIG, TNL_UNAVAILABLE, TNL_WRITE,
 };
 
 use std::ffi::{c_int, c_void, CString};
@@ -264,6 +264,10 @@ pub struct Open<'a> {
     /// skip the check. A path that a rename moved since gives
     /// [`Error::Moved`] (S11.1).
     pub moves: u64,
+    /// What the process making the open keeps with it for itself, when
+    /// `blob` holds another server's record (S6.5). A reconnect, an
+    /// [`Ctx::orphan_get`] and listings give it back.
+    pub owner_data: &'a [u8],
 }
 
 /// An open's protocol, with that protocol's fields.
@@ -290,6 +294,7 @@ impl Open<'static> {
             break_ms: 0,
             name_key: 0,
             moves: 0,
+            owner_data: &[],
         }
     }
 }
@@ -312,6 +317,7 @@ impl Open<'_> {
         req.break_ms = self.break_ms;
         req.name_key = self.name_key;
         req.moves = self.moves;
+        req.owner_data = Datum::of(self.owner_data);
         req
     }
 }
@@ -374,6 +380,18 @@ pub struct Reconnected {
     pub flags: u32,
     /// What the server stored with the open.
     pub blob: Vec<u8>,
+    /// What the process that made the open kept with it (S6.5).
+    pub owner_data: Vec<u8>,
+}
+
+/// What an orphan keeps for the servers, which [`Ctx::orphan_get`] reads
+/// (S6.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrphanData {
+    /// What the server stored with the open.
+    pub blob: Vec<u8>,
+    /// What the process that made the open kept with it (S6.5).
+    pub owner_data: Vec<u8>,
 }
 
 /// A context, which is one thread's handle on the region (S1). Dropping
@@ -662,13 +680,17 @@ impl Ctx {
     /// `client` made with `cookie` (S6.4).
     pub fn reconnect(&mut self, kind: u32, client: &Key, cookie: u64) -> Result<Reconnected> {
         let mut blob = [MaybeUninit::<u8>::uninit(); BLOB_MAX];
+        let mut owner_data = [MaybeUninit::<u8>::uninit(); OWNER_DATA_MAX];
         let mut res = ReconnectRes {
             blob_len: BLOB_MAX as u32,
             blob: blob.as_mut_ptr().cast::<c_void>(),
+            owner_len: OWNER_DATA_MAX as u32,
+            owner_data: owner_data.as_mut_ptr().cast::<c_void>(),
             ..ReconnectRes::default()
         };
         check(unsafe { ffi::tnl_reconnect(self.as_mut_ptr(), kind, client, cookie, &mut res) })?;
         let len = (res.blob_len as usize).min(BLOB_MAX);
+        let owner_len = (res.owner_len as usize).min(OWNER_DATA_MAX);
         Ok(Reconnected {
             file: res.file,
             handle: res.handle,
@@ -677,21 +699,43 @@ impl Ctx {
             break_to: res.break_to,
             flags: res.flags,
             blob: unsafe { std::slice::from_raw_parts(blob.as_ptr().cast::<u8>(), len) }.to_vec(),
+            owner_data: unsafe {
+                std::slice::from_raw_parts(owner_data.as_ptr().cast::<u8>(), owner_len)
+            }
+            .to_vec(),
         })
     }
 
-    /// Reads the blob of the orphan that [`Ctx::reconnect`] would take, and
-    /// leaves it an orphan (S6.5). A server checks the open's owner in it
-    /// first.
-    pub fn orphan_get(&mut self, kind: u32, client: &Key, cookie: u64) -> Result<Vec<u8>> {
+    /// Reads the blob and the owner data of the orphan that
+    /// [`Ctx::reconnect`] would take, and leaves it an orphan (S6.4). A
+    /// server checks the user who made the open in them first.
+    pub fn orphan_get(&mut self, kind: u32, client: &Key, cookie: u64) -> Result<OrphanData> {
         let mut blob = [MaybeUninit::<u8>::uninit(); BLOB_MAX];
-        let mut len = BLOB_MAX as u32;
-        let ptr = blob.as_mut_ptr().cast::<c_void>();
+        let mut owner_data = [MaybeUninit::<u8>::uninit(); OWNER_DATA_MAX];
+        let (mut len, mut owner_len) = (BLOB_MAX as u32, OWNER_DATA_MAX as u32);
+        let (ptr, owner_ptr) =
+            (blob.as_mut_ptr().cast::<c_void>(), owner_data.as_mut_ptr().cast::<c_void>());
         check(unsafe {
-            ffi::tnl_orphan_get(self.as_mut_ptr(), kind, client, cookie, ptr, &mut len)
+            ffi::tnl_orphan_get(
+                self.as_mut_ptr(),
+                kind,
+                client,
+                cookie,
+                ptr,
+                &mut len,
+                owner_ptr,
+                &mut owner_len,
+            )
         })?;
         let len = (len as usize).min(BLOB_MAX);
-        Ok(unsafe { std::slice::from_raw_parts(blob.as_ptr().cast::<u8>(), len) }.to_vec())
+        let owner_len = (owner_len as usize).min(OWNER_DATA_MAX);
+        Ok(OrphanData {
+            blob: unsafe { std::slice::from_raw_parts(blob.as_ptr().cast::<u8>(), len) }.to_vec(),
+            owner_data: unsafe {
+                std::slice::from_raw_parts(owner_data.as_ptr().cast::<u8>(), owner_len)
+            }
+            .to_vec(),
+        })
     }
 
     /// The client of NFS4 open `handle` let its lease expire. The open

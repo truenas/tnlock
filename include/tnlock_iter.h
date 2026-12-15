@@ -67,6 +67,7 @@ typedef struct tnl_open_info {
 	int32_t pid;		/**< the owner's process, or 0 for an orphan */
 	uint32_t durable_ms;	/**< how long an orphan lives */
 	uint32_t kind;		/**< TNL_KIND_* of the request */
+	tnl_datum owner_data;	/**< the owner data of the request (S6.5) */
 } tnl_open_info;
 
 #define TNL_GI_DELEG	 0x1u	/**< an NFS4 delegation */

@@ -38,8 +38,8 @@ struct Row {
 pub struct Listing {
     rows: Vec<Row>,
     opens: Vec<OpenInfo>,
-    /// The offsets of each open's path, tag and owner tag.
-    open_name_offsets: Vec<[usize; 3]>,
+    /// The offsets of each open's path, tag, owner tag and owner data.
+    open_name_offsets: Vec<[usize; 4]>,
     grants: Vec<GrantInfo>,
     locks: Vec<LockInfo>,
     lock_tag_offsets: Vec<usize>,
@@ -81,6 +81,7 @@ impl Listing {
                 open.path.data = base.add(offset[0]) as *const c_void;
                 open.tag.data = base.add(offset[1]) as *const c_void;
                 open.owner_tag.data = base.add(offset[2]) as *const c_void;
+                open.owner_data.data = base.add(offset[3]) as *const c_void;
             }
         }
         for (lock, &offset) in self.locks.iter_mut().zip(&self.lock_tag_offsets) {
@@ -211,7 +212,19 @@ impl<P: Platform> Engine<P> {
         let (pid, owner_tag_offset, owner_tag_len) =
             if orphan { (0, start, 0) } else { self.owner_cached(proc, proc_gen, listing) };
         let open_slot = self.open_s(open);
-        listing.open_name_offsets.push([start, start + path_len as usize + 1, owner_tag_offset]);
+        // S11.2: the owner data, which an orphan keeps too (S6.5).
+        let owner_data_offset = listing.bytes.len();
+        let owner_data_len = self.open_blob(caller.log, open_slot).map_or(0, |blob_slot| {
+            let len = (blob_slot.owner_len.load(Relaxed) as usize).min(OWNER_DATA_MAX);
+            listing.bytes.extend_from_slice(&blob_slot.owner_data.bytes()[..len]);
+            len
+        });
+        listing.open_name_offsets.push([
+            start,
+            start + path_len as usize + 1,
+            owner_tag_offset,
+            owner_data_offset,
+        ]);
         listing.opens.push(OpenInfo {
             file: *id,
             client: open_slot.client.get(),
@@ -243,6 +256,7 @@ impl<P: Platform> Engine<P> {
             pid,
             durable_ms,
             kind,
+            owner_data: Datum { len: owner_data_len as u64, ..Datum::default() },
         });
     }
 

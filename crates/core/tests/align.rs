@@ -417,6 +417,7 @@ fn a_share_conflict_keeps_an_orphan_of_the_same_key() {
             &client,
             61,
             &mut res,
+            None,
             None
         ),
         TNL_OK
@@ -549,6 +550,7 @@ fn a_cookie_names_an_orphan_within_its_protocol() {
             &client,
             5,
             &mut reconnected,
+            None,
             None
         ),
         TNL_NOT_FOUND
@@ -567,6 +569,8 @@ fn a_cookie_names_an_orphan_within_its_protocol() {
         5,
         Some(&mut buf[..2]),
         &mut len,
+        None,
+        &mut 0,
     );
     assert_eq!((status, len), (TNL_TOO_BIG, 5));
     let status = engine.orphan_get(
@@ -577,6 +581,8 @@ fn a_cookie_names_an_orphan_within_its_protocol() {
         5,
         Some(&mut buf),
         &mut len,
+        None,
+        &mut 0,
     );
     assert_eq!((status, &buf[..len as usize]), (TNL_OK, &b"owner"[..]));
     assert_eq!(info(engine, &mut owner_b, 21).unwrap().orphans, 1);
@@ -588,6 +594,7 @@ fn a_cookie_names_an_orphan_within_its_protocol() {
             &client,
             5,
             &mut reconnected,
+            None,
             None
         ),
         TNL_OK
@@ -626,6 +633,7 @@ fn a_recall_of_persistent_orphans_waits_for_the_reclaim() {
             &client,
             33,
             &mut res,
+            None,
             None
         ),
         TNL_OK
@@ -720,6 +728,7 @@ fn an_orphan_stays_through_a_break_that_keeps_handle_caching() {
         &keys(1).0,
         91,
         &mut reconnected,
+        None,
         None,
     );
     assert_eq!(status, TNL_OK);

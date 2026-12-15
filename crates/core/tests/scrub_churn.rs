@@ -61,7 +61,7 @@ fn child(engine: &Engine, seed: u64) -> ! {
                 tag: &PATH[..((random >> 36) % 2 * 16) as usize],
             };
             let mut res = OpenRes::default();
-            if engine.open_ext(&caller, &mut scratch, &req, b"0123456789", &names, &mut res)
+            if engine.open_ext(&caller, &mut scratch, &req, b"0123456789", &[], &names, &mut res)
                 == TNL_OK
             {
                 handles[index] = res.handle;

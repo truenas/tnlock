@@ -292,8 +292,15 @@ fn io_open(
     let mut args = KindArgs::default();
     assert_eq!(tnl_core::req::kind_args(&req, &mut args), TNL_OK);
     let mut res = OpenRes::default();
-    let status =
-        engine.open_req(&who.caller, &mut who.scratch, &req, &args, &[], &Names::NONE, &mut res);
+    let status = engine.open_req(
+        &who.caller,
+        &mut who.scratch,
+        &req,
+        &args,
+        &tnl_core::opens::Kept::default(),
+        &Names::NONE,
+        &mut res,
+    );
     (status, res.handle)
 }
 

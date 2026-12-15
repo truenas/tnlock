@@ -381,8 +381,9 @@ follows.
      `TNL_BREAK_PENDING`. The other breaks go on without the request. A
      break without an ack takes effect at once. One with an ack ends at
      the ack or the timeout.
-  7. Record the open, grant caching (S4.4), store the blob, index the
-     durable cookie (S6), and return `TNL_OK`.
+  7. Record the open, grant caching (S4.4), store the blob and the
+     owner data (S6.5), index the durable cookie (S6), and return
+     `TNL_OK`.
   Steps that return `TNL_BREAK_PENDING` record no open. The result gives
   a token. The caller retries after a `TNL_EV_RETRY` event with that
   token, or after the break timeout (S4.6).
@@ -533,7 +534,7 @@ follows.
   `args.local.len` give the bytes the I/O reads or writes. A size change
   writes the bytes between the old and the new end of file (RFC 8881
   9.1.2). The access is `TNL_READ`, `TNL_WRITE` or both. `TNL_DELETE`,
-  an access of 0, a blob, a cookie, or `TNL_OPEN_DURABLE`,
+  an access of 0, a blob, owner data, a cookie, or `TNL_OPEN_DURABLE`,
   `TNL_OPEN_PERSIST`, `TNL_OPEN_DELETE_ON_CLOSE`, `TNL_OPEN_DIR` or
   `TNL_OPEN_TRUNCATE` give `TNL_INVALID`. So do an `off` or a `len`
   that is not 0 without `TNL_OPEN_IO`. tnl_open() runs S3.4 for it with
@@ -1106,11 +1107,11 @@ follows.
   "OplockState is equal to Held", and a batch oplock likewise. A break
   that needs an ack sets it to Breaking (3.3.4.6, 3.3.4.7). Any other
   durable open closes as in S1.5. An orphan keeps its share modes, its
-  grant (frozen), its byte-range locks, its blob and its cookie. It has
-  no handle. Its locks conflict as before (S7.3, S7.8) until it is
-  purged. A lock of another key purges a non-persistent orphan first,
-  since S7.6 breaks its grant (S6.3). So such an orphan's locks hold
-  back only I/O checks, locks of its own key, and locks with
+  grant (frozen), its byte-range locks, its blob, its owner data and its
+  cookie. It has no handle. Its locks conflict as before (S7.3, S7.8)
+  until it is purged. A lock of another key purges a non-persistent
+  orphan first, since S7.6 breaks its grant (S6.3). So such an orphan's
+  locks hold back only I/O checks, locks of its own key, and locks with
   `TNL_LK_ALLOC` that start at or beyond `alloc_size`. Locks of that
   last kind break no lease or oplock (S7.6). A break of its grant that
   is in progress stays in progress until an ack (after a reconnect) or
@@ -1163,18 +1164,20 @@ follows.
 - S6.4 `tnl_reconnect(kind, client, cookie)` finds the orphan by its
   protocol (`TNL_KIND_*`), `client` and `cookie`, on any file. An
   unknown `kind` gives `TNL_INVALID`. `tnl_orphan_get(kind, client,
-  cookie, blob, &len)` finds the same orphan and copies its blob, as
-  `tnl_rec_get()` copies a value (S8.3), and leaves it an orphan. A
-  server checks the open's owner from it before it reconnects:
-  MS-SMB2 3.3.5.9.7 fails another user's reconnect with
-  STATUS_ACCESS_DENIED and keeps the open. The reconnect returns a new
-  handle owned by the caller, the file id, the grant state and epoch,
-  and the blob. MS-SMB2 3.3.4.7 sends one notification per break, and
-  looks for a connection among the lease's opens (Lease.LeaseOpens). So
-  a home that holds a live open of the grant keeps it. If the home has
-  ended, or holds no live open of the grant, the calling context becomes
-  its home, as S4.4 says. The orphan's locks go to the caller's process
-  with the same `owner` values, taken through the new handle.
+  cookie, blob, &len, owner_data, &owner_len)` finds the same orphan,
+  copies its blob and its owner data (S6.5), each as `tnl_rec_get()`
+  copies a value (S8.3), and leaves it an orphan. A NULL `owner_len`
+  asks for no owner data. A server checks the user who made the open
+  from them before it reconnects. MS-SMB2 3.3.5.9.7 fails another user's
+  reconnect with STATUS_ACCESS_DENIED and keeps the open. The reconnect
+  returns a new handle owned by the caller, the file id, the grant state
+  and epoch, the blob and the owner data. MS-SMB2 3.3.4.7 sends one
+  notification per break, and looks for a connection among the lease's
+  opens (Lease.LeaseOpens). So a home that holds a live open of the
+  grant keeps it. If the home has ended, or holds no live open of the
+  grant, the calling context becomes its home, as S4.4 says. The
+  orphan's locks go to the caller's process with the same `owner`
+  values, taken through the new handle.
   If the grant is in a break, the result has `TNL_RECONNECT_BREAKING`,
   and `break_to` holds the target that was sent. A new home then gets
   that `TNL_EV_BREAK` again, with the same from, to and epoch, and with
@@ -1182,14 +1185,21 @@ follows.
   sent. A home that keeps the grant got the event already, and gets no
   second one.
   Either way the break's timeout (S4.6) starts again at the reconnect.
-  No orphan, or an expired one: `TNL_NOT_FOUND`. A live open
-  with that cookie: `TNL_EXISTS`. A `blob` smaller than the orphan's
-  blob gives `TNL_TOO_BIG`, with the blob's size in `blob_len` (as
-  S8.3). The orphan stays as it was. With a NULL `blob`, the reconnect
-  goes ahead, and `blob_len` gives the blob's size.
+  No orphan, or an expired one: `TNL_NOT_FOUND`. A live open with that
+  cookie: `TNL_EXISTS`. A `blob` smaller than the orphan's blob gives
+  `TNL_TOO_BIG`, and so does an `owner_data` smaller than its owner
+  data. Then `blob_len` and `owner_len` give the sizes stored (as S8.3),
+  and the orphan stays as it was. With a NULL `blob`, the reconnect goes
+  ahead, and `blob_len` gives the blob's size. A NULL `owner_data` works
+  the same way with `owner_len`.
 - S6.5 Any open may carry a blob of up to `TNL_BLOB_MAX` bytes, for
-  example a server's open record. A longer one gives `TNL_INVALID`. Only
-  `tnl_reconnect()` returns it.
+  example a server's open record. It may also carry owner data of up to
+  `TNL_OWNER_DATA_MAX` bytes. The owner data holds the process's own
+  state for the open, for example the request that made it. A longer
+  blob or owner data, or a NULL pointer with a length, gives
+  `TNL_INVALID`. `tnl_reconnect()` and `tnl_orphan_get()` return both
+  (S6.4). Listings show the owner data (S11.2), so that a process that
+  restarts finds its state for each orphan it left.
 - S6.6 Courtesy orphans. When an NFS4 client's lease expires, its server
   may keep the client's state, but a conflicting request must not wait
   for it (RFC 8881 8.4.3). `tnl_orphan_expired(handle)` makes the open
@@ -1654,12 +1664,13 @@ follows.
   cookie. As `flags` asks, it also gets the file's opens (live and
   orphan, `TNL_LIST_OPENS`), grants (`TNL_LIST_GRANTS`) and locks
   (`TNL_LIST_LOCKS`). Other bits give `TNL_INVALID`.
-  - An open shows its path and tag, its owner's tag and pid, its kind
-    (S3.0), its access, share and flags, and its key and cookie. It
-    shows its key's grant state, epoch and break target, whether it is
-    an orphan, and when an orphan expires. It shows its open time in
-    seconds since the Unix epoch. That time comes from a clock that a
-    variant may refresh only as often as the checks of S1.6 run.
+  - An open shows its path and tag, its owner data (S6.5), its owner's
+    tag and pid, its kind (S3.0), its access, share and flags, and its
+    key and cookie. It shows its key's grant state, epoch and break
+    target, whether it is an orphan, and when an orphan expires. It
+    shows its open time in seconds since the Unix epoch. That time comes
+    from a clock that a variant may refresh only as often as the checks
+    of S1.6 run.
   - A lock shows its range, kind, flags, owner value, process, and the
     id of the open it was taken through.
   - A grant shows whether it is a lease, an oplock or a recall grant,

@@ -244,6 +244,7 @@ void t_orphan_which(void);
 void t_durable_open_in_a_break_closes(void);
 void t_reconnect(void);
 void t_no_handle(void);
+void t_owner_data(void);
 void t_reconnect_breaking(void);
 void t_orphan_expiry(void);
 void t_orphan_locks(void);

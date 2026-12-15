@@ -158,7 +158,7 @@ fn io_open(engine: &SimEngine, caller: &mut Who, file: FileId, access: u32) -> (
         &mut caller.scratch,
         &req,
         &kind,
-        &[],
+        &tnl_core::opens::Kept::default(),
         &Names::NONE,
         &mut opened,
     );

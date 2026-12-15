@@ -130,7 +130,7 @@ void t_kind_keys(void)
 	memset(&reconnect_res, 0, sizeof(reconnect_res));
 	EQ(api.reconnect(ctx, TNL_KIND_SMB2, &client, 5, &reconnect_res), TNL_NOT_FOUND);
 	EQ(api.purge_orphan(ctx, TNL_KIND_SMB2, &client, 5), TNL_NOT_FOUND);
-	EQ(api.orphan_get(ctx, TNL_KIND_NFS4, &client, 5, buf, &len), TNL_OK);
+	EQ(api.orphan_get(ctx, TNL_KIND_NFS4, &client, 5, buf, &len, NULL, NULL), TNL_OK);
 	EXPECT(len == 5 && memcmp(buf, "owner", 5) == 0, "the orphan's blob");
 	EQ(api.file_info(ctx, &file, &file_info), TNL_OK);
 	EQ(file_info.orphans, 1);

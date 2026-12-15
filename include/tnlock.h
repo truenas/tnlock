@@ -156,6 +156,7 @@ enum {
 #define TNL_CACHE_WRITE 0x4u
 
 #define TNL_BLOB_MAX 1024u	/**< bytes of the blob kept with an open */
+#define TNL_OWNER_DATA_MAX 64u	/**< bytes of an open's owner data */
 #define TNL_REC_MAX 4096u	/**< bytes of a record's value */
 #define TNL_PATH_MAX 8192u	/**< bytes of an open's path that are kept */
 #define TNL_TAG_MAX 64u		/**< bytes of an open's tag */
@@ -324,8 +325,8 @@ void tnl_detach(tnl_ctx *ctx);
  * Open flags, for tnl_open_req.flags, whatever the kind.
  *
  * A durable open may outlive its owner as an orphan. An orphan has no
- * handle, but keeps its share modes, its frozen grant, its locks, its
- * blob and its cookie until tnl_reconnect() takes it back (S6.4). A
+ * handle, but keeps its share modes, frozen grant, locks, blob, owner
+ * data and cookie until tnl_reconnect() takes it back (S6.4). A
  * durable open becomes an orphan if it is persistent, or if its grant has
  * handle caching and is not in a break. Otherwise it closes (S6.2). An
  * orphan goes when an open conflicts with it, when an operation would
@@ -528,6 +529,13 @@ typedef struct tnl_open_req {
 	uint64_t moves;		/**< tnl_moves() as read before the lookup
 				     that gave `path`, or 0 to skip the
 				     check (S11.1) */
+	tnl_datum owner_data;	/**< The bytes that the process making the
+				     open keeps with it for itself, at most
+				     TNL_OWNER_DATA_MAX. They are for a
+				     process whose `blob` holds the record of
+				     another server (S6.5). tnl_reconnect()
+				     and tnl_orphan_get() give them back, and
+				     listings show them. */
 } tnl_open_req;
 
 #define TNL_OPEN_RES_BREAKING 0x1u	/**< the key's grant is in a break */
@@ -1082,8 +1090,9 @@ typedef struct tnl_reconnect_res {
 	uint32_t flags;		/**< TNL_RECONNECT_* */
 	uint32_t blob_len;	/**< The caller sets the size of `blob`,
 				     and the call sets the size stored. */
-	uint32_t pad;
+	uint32_t owner_len;	/**< The same for `owner_data`. */
 	void *blob;		/**< may be NULL */
+	void *owner_data;	/**< may be NULL */
 } tnl_reconnect_res;
 
 /**
@@ -1099,34 +1108,43 @@ typedef struct tnl_reconnect_res {
  *                only within its protocol (S6.1).
  * @param client  The client key the open was made under.
  * @param cookie  The durable id given at open.
- * @param res     The new handle, the file, the grant, and the stored
- *                blob when `res->blob` is not NULL.
+ * @param res     The new handle, the file and the grant. The stored blob
+ *                comes when `res->blob` is not NULL, and the stored owner
+ *                data when `res->owner_data` is not NULL.
  * @return TNL_OK, TNL_NOT_FOUND when no such orphan is left, TNL_EXISTS
  *         when the cookie names a live open, TNL_TOO_BIG when
- *         `res->blob` is too small (`res->blob_len` then holds the size
- *         needed), TNL_INVALID for an unknown `kind`, or -errno.
+ *         `res->blob` or `res->owner_data` is too small
+ *         (`res->blob_len` and `res->owner_len` then hold the sizes
+ *         stored), TNL_INVALID for an unknown `kind`, or -errno.
  */
 int tnl_reconnect(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
 		  uint64_t cookie, tnl_reconnect_res *res);
 
 /**
- * Read the blob of the orphan that tnl_reconnect() would take, and leave
- * it an orphan (S6.5). A server checks the open's owner from the blob
- * before it reconnects. MS-SMB2 3.3.5.9.7 fails another user's reconnect
- * with STATUS_ACCESS_DENIED and keeps the open.
+ * Read the blob and the owner data of the orphan that tnl_reconnect()
+ * would take, and leave it an orphan (S6.4). A server checks the user who
+ * made the open from them before it reconnects. MS-SMB2 3.3.5.9.7 fails
+ * another user's reconnect with STATUS_ACCESS_DENIED and keeps the open.
  *
- * @param kind      As for tnl_reconnect().
- * @param client    As for tnl_reconnect().
- * @param cookie    As for tnl_reconnect().
- * @param blob      A buffer of `*len` bytes, or NULL to ask for the size.
- * @param len       The buffer's size, which the call sets to the blob's
- *                  size.
+ * @param kind        As for tnl_reconnect().
+ * @param client      As for tnl_reconnect().
+ * @param cookie      As for tnl_reconnect().
+ * @param blob        A buffer of `*len` bytes, or NULL to ask for the
+ *                    size.
+ * @param len         The buffer's size, which the call sets to the
+ *                    blob's size.
+ * @param owner_data  A buffer of `*owner_len` bytes, or NULL to ask for
+ *                    the size.
+ * @param owner_len   The buffer's size, which the call sets to the owner
+ *                    data's size, or NULL to ask for no owner data.
  * @return TNL_OK, TNL_NOT_FOUND, TNL_EXISTS as for tnl_reconnect(),
- *         TNL_TOO_BIG when the buffer is too small, TNL_INVALID for an
- *         unknown `kind`, or -errno.
+ *         TNL_TOO_BIG when a buffer is too small (the call then sets
+ *         both sizes and copies nothing), TNL_INVALID for an unknown
+ *         `kind`, or -errno.
  */
 int tnl_orphan_get(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
-		   uint64_t cookie, void *blob, uint32_t *len);
+		   uint64_t cookie, void *blob, uint32_t *len, void *owner_data,
+		   uint32_t *owner_len);
 
 /** @} */
 
@@ -1593,10 +1611,10 @@ int tnl_purge_orphan(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
  * Keep the open of an NFS4 client whose lease expired until another
  * client needs what it holds (S6.6). RFC 8881 8.4.3 lets a server keep
  * an expired client's state, but a conflicting request must not wait for
- * it. The open becomes an orphan at once, with its locks, grant and blob.
- * Any conflict purges it with all its locks, even when the open is
- * persistent. A conflict is an open that its share modes refuse, an
- * operation that would break its grant, or a lock or an I/O check that
+ * it. The open becomes an orphan at once, with its locks, grant, blob and
+ * owner data. Any conflict purges it with all its locks, even when the
+ * open is persistent. A conflict is an open that its share modes refuse,
+ * an operation that would break its grant, or a lock or an I/O check that
  * meets one of its locks. A lock test does not count its locks. Its
  * `durable_ms` counts from this call.
  * When the client comes back, tnl_reconnect() takes it back.

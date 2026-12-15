@@ -180,7 +180,7 @@ caching (SPEC S3.3, S4.4; MS-FSA 2.1.5.18.1 as Windows applies it; RFC
 | open_state | live or orphan, courtesy orphan (S6.6), the kind (NFS4 or LOCAL, neither bit for SMB2), POSIX (S3.0), I/O open (S3.7), holds grants (S4.11), and `TNL_OPEN_ALLOC`, which the flags byte cannot hold |
 | client, lease, grant | the caching key and its GRANT |
 | cookie, durable_ms, orphan_since | durable identity and orphan clock |
-| blob | durable payload (a BLOB slot, which keeps its length) |
+| blob | the blob and the owner data (S6.5), in a BLOB slot that keeps both lengths |
 | attaches_before | the count of attaches when it was made or last taken back, which the end of grace compares with the caller's attach number (S6.7) |
 | lock_count | locks taken through it |
 | name_lens, names | its path and tag (S11.1), in the slot's second half or in a chain of NAME slots named there. A bit of `name_lens` marks a cut path |
@@ -339,8 +339,8 @@ and spare.
 
 The first column of sizes has each of the three slots at 128 B. Today an
 open on its own file with a grant takes a FILE (192 B), an OPEN (256 B)
-and a GRANT (128 B), which is 576 B. Add 12 MiB per 100,000 locks, 1 KiB
-per durable blob.
+and a GRANT (128 B), which is 576 B. Add 12 MiB per 100,000 locks, and
+1152 B per open with a blob or owner data.
 
 ## 8. What each protocol stores
 

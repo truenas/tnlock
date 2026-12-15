@@ -7,7 +7,7 @@ use crate::abi::Key;
 use crate::records::RecKey;
 
 #[inline]
-pub fn durable_opened(_client: &Key, _cookie: u64, _blob: &[u8]) {}
+pub fn durable_opened(_client: &Key, _cookie: u64, _blob: &[u8], _owner_data: &[u8]) {}
 
 #[inline]
 pub fn durable_orphaned(_client: &Key, _cookie: u64) {}

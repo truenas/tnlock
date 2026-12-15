@@ -868,6 +868,16 @@ pub unsafe extern "C" fn tnl_open(
     } else {
         unsafe { std::slice::from_raw_parts(req.blob.data as *const u8, req.blob.len as usize) }
     };
+    // S6.5: owner data is bounded as the blob is.
+    let owner_data: &[u8] = if req.owner_data.len == 0 {
+        &[]
+    } else if req.owner_data.len as usize > OWNER_DATA_MAX || req.owner_data.data.is_null() {
+        return TNL_INVALID;
+    } else {
+        let (data, len) = (req.owner_data.data as *const u8, req.owner_data.len as usize);
+        unsafe { std::slice::from_raw_parts(data, len) }
+    };
+    let kept = tnl_core::opens::Kept { blob, owner_data };
     let engine = eng(context);
     context.tick();
     // S3.8: an open of a name that another context reserved waits for its
@@ -886,9 +896,11 @@ pub unsafe extern "C" fn tnl_open(
         }
     }
     let mut result = OpenRes::default();
-    // A request whose blob and names do not fit in a mailbox runs here. So
-    // does an I/O open, whose bytes the posted request has no room for.
-    let fits = blob.len() + names.path.len() + names.tag.len() <= tnl_core::layout::MBOX_DATA
+    // A request whose blob, names and owner data do not fit in a mailbox runs
+    // here. So does an I/O open, whose bytes the posted request has no room
+    // for.
+    let fits = blob.len() + names.path.len() + names.tag.len() + owner_data.len()
+        <= tnl_core::layout::MBOX_DATA
         && kind_args.flags & OPEN_IO == 0;
     let status = if COMBINE && fits {
         let stripe = engine.file_place(&req.file).1;
@@ -898,17 +910,20 @@ pub unsafe extern "C" fn tnl_open(
             &mut context.scratch,
             stripe,
             tnl_core::mbox::OPCODE_OPEN,
-            &mut |c, s| engine.open_req(c, s, req, kind_args, blob, &names, &mut result),
+            &mut |c, s| engine.open_req(c, s, req, kind_args, &kept, &names, &mut result),
             &|mailbox: &mut Payload| {
                 put(&mut mailbox.words, 0, &OpenArgs::join(req, kind_args));
-                // `pad` and the 4 bytes after it carry the names' lengths.
+                // `pad` and the 4 bytes after it carry the lengths of the names
+                // and of the owner data (mbox.rs).
                 mailbox.words[tnl_core::mbox::NAMES_WORD] =
-                    tnl_core::layout::lens_pack(names.path.len(), names.tag.len()) as u64;
+                    tnl_core::layout::lens_pack(names.path.len(), names.tag.len()) as u64
+                        | (owner_data.len() as u64) << 32;
                 let (blob_len, path_len) = (blob.len(), names.path.len());
+                let names_end = blob_len + path_len + names.tag.len();
                 mailbox.data[..blob_len].copy_from_slice(blob);
                 mailbox.data[blob_len..blob_len + path_len].copy_from_slice(names.path);
-                mailbox.data[blob_len + path_len..blob_len + path_len + names.tag.len()]
-                    .copy_from_slice(names.tag);
+                mailbox.data[blob_len + path_len..names_end].copy_from_slice(names.tag);
+                mailbox.data[names_end..names_end + owner_data.len()].copy_from_slice(owner_data);
             },
             // After a combiner's RUN_BY_POSTER the open reran here, so keep
             // that result.
@@ -928,7 +943,7 @@ pub unsafe extern "C" fn tnl_open(
             &mut context.scratch,
             req,
             kind_args,
-            blob,
+            &kept,
             &names,
             &mut result,
         )
@@ -1429,11 +1444,16 @@ pub unsafe extern "C" fn tnl_reconnect(
         return -libc::EINVAL;
     }
     // The results start at 0, and go back to 0 on a failure (S1.4, S6.4).
-    // Clearing keeps the caller's blob pointer and its size.
+    // Clearing keeps the caller's buffers and their sizes.
     let result = unsafe { &mut *res };
     let clear = |result: &mut ReconnectRes| {
-        *result =
-            ReconnectRes { blob: result.blob, blob_len: result.blob_len, ..ReconnectRes::default() }
+        *result = ReconnectRes {
+            blob: result.blob,
+            blob_len: result.blob_len,
+            owner_data: result.owner_data,
+            owner_len: result.owner_len,
+            ..ReconnectRes::default()
+        }
     };
     clear(result);
     let context = ctx!(ctx);
@@ -1452,6 +1472,16 @@ pub unsafe extern "C" fn tnl_reconnect(
             )
         })
     };
+    let owner_data = if result.owner_data.is_null() {
+        None
+    } else {
+        Some(unsafe {
+            std::slice::from_raw_parts_mut(
+                result.owner_data as *mut u8,
+                (result.owner_len as usize).min(OWNER_DATA_MAX),
+            )
+        })
+    };
     let status = engine.reconnect(
         &context.caller,
         &mut context.scratch,
@@ -1460,12 +1490,13 @@ pub unsafe extern "C" fn tnl_reconnect(
         cookie,
         result,
         blob,
+        owner_data,
     );
     if status == TNL_OK && result.handle != 0 {
         track(context, result.handle);
     } else if status != TNL_OK {
         // A reconnect that was rolled back had filled them in. On
-        // TNL_TOO_BIG, `blob_len` keeps the stored blob's size.
+        // TNL_TOO_BIG, `blob_len` and `owner_len` keep the sizes stored.
         clear(result);
     }
     status
@@ -1491,6 +1522,8 @@ pub unsafe extern "C" fn tnl_orphan_get(
     cookie: u64,
     blob: *mut c_void,
     len: *mut u32,
+    owner_data: *mut c_void,
+    owner_len: *mut u32,
 ) -> c_int {
     let _window = Window::open();
     let context = ctx!(ctx);
@@ -1502,7 +1535,14 @@ pub unsafe extern "C" fn tnl_orphan_get(
     let capacity = (unsafe { *len } as usize).min(BLOB_MAX);
     let out = (!blob.is_null())
         .then(|| unsafe { std::slice::from_raw_parts_mut(blob as *mut u8, capacity) });
-    let mut blob_len = 0;
+    // S6.4: a NULL `owner_len` asks for no owner data.
+    let owner_out = if owner_len.is_null() || owner_data.is_null() {
+        None
+    } else {
+        let owner_capacity = (unsafe { *owner_len } as usize).min(OWNER_DATA_MAX);
+        Some(unsafe { std::slice::from_raw_parts_mut(owner_data as *mut u8, owner_capacity) })
+    };
+    let (mut blob_len, mut owner_data_len) = (0, 0);
     let status = engine.orphan_get(
         &context.caller,
         &mut context.scratch,
@@ -1511,9 +1551,14 @@ pub unsafe extern "C" fn tnl_orphan_get(
         cookie,
         out,
         &mut blob_len,
+        owner_out,
+        &mut owner_data_len,
     );
     if status == TNL_OK || status == TNL_TOO_BIG {
         unsafe { *len = blob_len };
+        if !owner_len.is_null() {
+            unsafe { *owner_len = owner_data_len };
+        }
     }
     status
 }

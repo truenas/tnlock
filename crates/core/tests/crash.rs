@@ -59,7 +59,9 @@ fn child(engine: &Engine, seed: u64, scratch: &mut Scratch, ops: u64) -> ! {
                 path: &PATH[..[0, 30, 300, 600][((random >> 34) % 4) as usize]],
                 tag: &PATH[..((random >> 36) % 2 * 16) as usize],
             };
-            if engine.open_ext(&caller, scratch, &req, b"0123456789", &names, &mut res) == TNL_OK {
+            if engine.open_ext(&caller, scratch, &req, b"0123456789", &[], &names, &mut res)
+                == TNL_OK
+            {
                 handles[index] = res.handle;
             }
         } else if random & 3 == 2 && random & (1 << 37) != 0 {
@@ -150,7 +152,8 @@ fn churn_child(engine: &Engine, seed: u64, scratch: &mut Scratch) -> ! {
                 path: &PATH[..(i as usize % 3) * 250],
                 tag: &PATH[..(i as usize % 2) * 40],
             };
-            if engine.open_ext(&caller, scratch, &req, &val[..24], &names, &mut res) == TNL_OK {
+            if engine.open_ext(&caller, scratch, &req, &val[..24], &[], &names, &mut res) == TNL_OK
+            {
                 handles.push(res.handle);
             }
         }

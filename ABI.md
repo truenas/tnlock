@@ -10,9 +10,9 @@ What checks each claim:
 
 | Check | What it pins |
 | --- | --- |
-| `crates/abi/src/lib.rs`, 26 `const assert!` blocks | the Rust `#[repr(C)]` types that the library and `tnlock-client` share, with 26 `size_of` and 45 `offset_of` checks. They are compile-time asserts, so every `cargo build` runs them. |
-| `tests/abi/abi_test.c`, 69 `_Static_assert` (24 sizes, 45 offsets) | the same numbers as the C compiler lays them out. They fire when `tests/abi/build.sh` compiles `abi_test`. |
-| `out/abi_test`, 41 cases | the boundary at run time: opens, grants, locks, records, events, reconnect, directory changes. |
+| `crates/abi/src/lib.rs`, 26 `const assert!` blocks | the Rust `#[repr(C)]` types that the library and `tnlock-client` share, with 26 `size_of` and 49 `offset_of` checks. They are compile-time asserts, so every `cargo build` runs them. |
+| `tests/abi/abi_test.c`, 73 `_Static_assert` (24 sizes, 49 offsets) | the same numbers as the C compiler lays them out. They fire when `tests/abi/build.sh` compiles `abi_test`. |
+| `out/abi_test`, 42 cases | the boundary at run time: opens, grants, locks, records, events, reconnect, directory changes. |
 | `tests/nm_check.sh` | every exported symbol begins with `tnl_`, and the exports are the names `debian/libtnlock1.symbols` lists, no more and no fewer. |
 | `debian/libtnlock1.symbols`, 65 entries | the export list by name. `debian/rules` sets `DPKG_GENSYMBOLS_CHECK_LEVEL = 4`. So when the library gains or loses a symbol, the Debian build fails until the file records it. |
 
@@ -78,10 +78,10 @@ tnl_smb2_open`, `struct tnl_nfs4_open`, `struct tnl_local_open`),
 `tnl_file_info`, `tnl_event`. From `include/tnlock_iter.h`, which
 includes `tnlock.h` and holds the listing calls: `tnl_cursor`,
 `tnl_open_info`, `tnl_grant_info`, `tnl_lock_info`, `tnl_file_list`,
-`tnl_rec_info`, `tnl_proc_info`. A `tnl_datum` is `len` bytes at
-`data`, with a 64-bit length. It carries the blob, path and tag of an
-open request, the path of a close's result, and the path, tags and
-record values of the listings. It also carries the bytes that
+`tnl_rec_info`, `tnl_proc_info`. A `tnl_datum` is `len` bytes at `data`,
+with a 64-bit length. It carries the blob, path, tag and owner data of
+an open request, the path of a close's result, and the path, tags, owner
+data and record values of the listings. It also carries the bytes that
 `tnl_stream_hash()`, `tnl_name_key()`, `tnl_open_below()`,
 `tnl_open_set_path()`, `tnl_path_moved()`, `tnl_path_moving()`,
 `tnl_open_set_tag()`, `tnl_set_tag()`, `tnl_rec_put()` and
@@ -113,9 +113,9 @@ This holds for all twenty-four types, public and private:
 - **No type has interior padding either.** For each, `sizeof` equals
   the sum of its fields' sizes, so the compiler inserts nothing. The
   structs keep it so with named `pad` fields. `tnl_fileid` has one
-  after its 32-bit `gen`. `tnl_open_req` has three datums and no pad of
-  its own. It is 184 bytes, with its union at offset 120 and `name_key`
-  and `moves` after it.
+  after its 32-bit `gen`. `tnl_open_req` has four datums and no pad of
+  its own. It is 200 bytes, with its union at offset 120 and
+  `name_key`, `moves` and `owner_data` after it.
 
 No check in the tree tests this directly. `cc -Wpadded -Werror` over
 the three headers shows it, and so does a C program that prints, per
@@ -218,11 +218,11 @@ caller allocated. The one allocation that crosses the boundary is the
 context, paired with `tnl_detach()`.
 
 Pointers in an input struct are borrowed only while the call runs. A
-`blob`, `path` or `tag` the caller passes is copied into the region
-before the call returns.
+`blob`, `path`, `tag` or `owner_data` the caller passes is copied into
+the region before the call returns.
 
 Pointers in a listing row point into a buffer the library owns:
-`tnl_open_info.path`, `.tag` and `.owner_tag`,
+`tnl_open_info.path`, `.tag`, `.owner_tag` and `.owner_data`,
 `tnl_lock_info.owner_tag`, `tnl_rec_info.val` and `.owner_tag`,
 `tnl_proc_info.owner_tag`, and the `tnl_file_list` arrays. **They are
 valid until the callback returns, and no longer.** Copy what you need.
@@ -236,8 +236,8 @@ through that context.
 
 A NULL output pointer is accepted wherever the declaration says so,
 and means "do not report this". A NULL input pointer where one is
-required gives `-EINVAL`. A NULL `blob`, `path` or `tag` with a
-non-zero length gives `TNL_INVALID`.
+required gives `-EINVAL`. A NULL `blob`, `path`, `tag` or `owner_data`
+with a non-zero length gives `TNL_INVALID`.
 
 `tnl_event_fd()` returns a descriptor the library owns. Poll it. Do not
 read it, and do not close it.

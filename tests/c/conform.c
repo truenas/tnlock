@@ -490,6 +490,7 @@ static const struct test tests[] = {
 	TEST(durable_open_in_a_break_closes, 10000),
 	TEST(reconnect, 0),
 	TEST(no_handle, 0),
+	TEST(owner_data, 0),
 	TEST(reconnect_breaking, 10000),
 	TEST(orphan_expiry, 0),
 	TEST(death_cleanup, 0),

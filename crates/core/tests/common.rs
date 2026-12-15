@@ -519,7 +519,7 @@ pub fn open_named(
     names: &tnl_core::names::Names,
 ) -> (i32, OpenRes) {
     let mut res = OpenRes::default();
-    let status = engine.open_ext(&who.caller, &mut who.scratch, req, &[], names, &mut res);
+    let status = engine.open_ext(&who.caller, &mut who.scratch, req, &[], &[], names, &mut res);
     (status, res)
 }
 
@@ -665,7 +665,7 @@ pub fn reconnect(
     cookie: u64,
     res: &mut ReconnectRes,
 ) -> i32 {
-    engine.reconnect(&who.caller, &mut who.scratch, kind, client, cookie, res, None)
+    engine.reconnect(&who.caller, &mut who.scratch, kind, client, cookie, res, None, None)
 }
 
 pub fn io(

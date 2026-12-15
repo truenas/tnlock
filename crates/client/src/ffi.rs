@@ -104,6 +104,8 @@ extern "C" {
         cookie: u64,
         blob: *mut c_void,
         len: *mut u32,
+        owner_data: *mut c_void,
+        owner_len: *mut u32,
     ) -> c_int;
     pub fn tnl_lock(
         ctx: *mut RawCtx,

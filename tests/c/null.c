@@ -171,9 +171,11 @@ API int tnl_reconnect(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
 	return TNL_NOT_FOUND;
 }
 API int tnl_orphan_get(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
-		       uint64_t cookie, void *blob, uint32_t *len)
+		       uint64_t cookie, void *blob, uint32_t *len, void *owner_data,
+		       uint32_t *owner_len)
 {
 	(void)ctx; (void)kind; (void)client; (void)cookie; (void)blob; (void)len;
+	(void)owner_data; (void)owner_len;
 	return TNL_NOT_FOUND;
 }
 API int tnl_orphan_expired(tnl_ctx *ctx, uint64_t handle)

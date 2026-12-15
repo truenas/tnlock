@@ -101,6 +101,11 @@ impl<'a> OpenView<'a> {
     pub fn owner_tag(&self) -> &'a [u8] {
         unsafe { bytes(&self.0.owner_tag) }
     }
+
+    /// What the process that made the open kept with it (S6.5).
+    pub fn owner_data(&self) -> &'a [u8] {
+        unsafe { bytes(&self.0.owner_data) }
+    }
 }
 
 /// A byte-range lock in a listing. Its fixed fields come through `Deref`.

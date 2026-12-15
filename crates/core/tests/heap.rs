@@ -137,7 +137,7 @@ fn a_heap_region_runs_the_engine() {
     let names = Names { path: b"/share/a.txt", tag: b"t" };
     let mut res = OpenRes::default();
     assert_eq!(
-        engine.open_ext(&caller_a, &mut scratch_a, &req_a, b"blob", &names, &mut res),
+        engine.open_ext(&caller_a, &mut scratch_a, &req_a, b"blob", b"owner", &names, &mut res),
         TNL_OK
     );
     let req_b = OpenArgs {
@@ -232,13 +232,25 @@ fn a_heap_region_runs_the_engine() {
     });
 
     // When caller_a's owner ends, its durable open becomes an orphan, and
-    // caller_b reconnects it.
+    // caller_b reconnects it and gets its blob and owner data back.
     engine.reap_owner(&caller_b, caller_a.proc_, caller_a.proc_gen, true);
-    let mut reconnected = ReconnectRes::default();
+    let (mut blob, mut owner_data) = ([0u8; 8], [0u8; 8]);
+    let mut reconnected = ReconnectRes { blob_len: 8, owner_len: 8, ..ReconnectRes::default() };
     assert_eq!(
-        engine.reconnect(&caller_b, &mut scratch_b, KIND_SMB2, &key, 5, &mut reconnected, None),
+        engine.reconnect(
+            &caller_b,
+            &mut scratch_b,
+            KIND_SMB2,
+            &key,
+            5,
+            &mut reconnected,
+            Some(&mut blob[..]),
+            Some(&mut owner_data[..])
+        ),
         TNL_OK
     );
+    assert_eq!(&blob[..reconnected.blob_len as usize], b"blob");
+    assert_eq!(&owner_data[..reconnected.owner_len as usize], b"owner");
     let mut closed = CloseRes::default();
     assert_eq!(engine.close(&caller_b, &mut scratch_b, reconnected.handle, &mut closed), TNL_OK);
     assert_eq!(engine.close(&caller_b, &mut scratch_b, res_b.handle, &mut closed), TNL_OK);

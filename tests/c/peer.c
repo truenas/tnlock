@@ -51,6 +51,7 @@ tnl_open_req to_req(const treq *req)
 		.durable_ms = req->durable_ms,
 		.break_ms = req->break_ms,
 		.moves = req->moves,
+		.owner_data = { .data = req->owner_data, .len = req->owner_data_len },
 	};
 
 	(void)public_flags;
@@ -204,7 +205,7 @@ enum op {
 };
 
 /* An open's blob, path and tag go in cmd.data in that order. */
-#define DATA_MAX (TNL_BLOB_MAX + TNL_PATH_MAX + TNL_TAG_MAX)
+#define DATA_MAX (TNL_BLOB_MAX + TNL_PATH_MAX + TNL_TAG_MAX + TNL_OWNER_DATA_MAX)
 
 
 struct cmd {
@@ -744,6 +745,11 @@ static void child(int read_fd, int write_fd, const char *path)
 				command->open.tag.data = (char *)command->data +
 						   command->open.blob.len +
 						   command->open.path.len;
+			if (command->open.owner_data.data != NULL)
+				command->open.owner_data.data = (char *)command->data +
+							 command->open.blob.len +
+							 command->open.path.len +
+							 command->open.tag.len;
 			response->rc = api.open(context, &command->open, &response->open);
 			break;
 		case P_SET_PATH:
@@ -1117,6 +1123,13 @@ int p_open_t(struct peer *proc, int ctx, const tnl_open_req *open_req,
 	    open_req->tag.data != NULL)
 		memcpy(command->data + blob_len + open_req->path.len, open_req->tag.data,
 		       open_req->tag.len);
+	if (open_req->path.len <= DATA_MAX - blob_len &&
+	    open_req->tag.len <= DATA_MAX - blob_len - open_req->path.len &&
+	    open_req->owner_data.len <=
+	    DATA_MAX - blob_len - open_req->path.len - open_req->tag.len &&
+	    open_req->owner_data.data != NULL)
+		memcpy(command->data + blob_len + open_req->path.len + open_req->tag.len,
+		       open_req->owner_data.data, open_req->owner_data.len);
 	response = call(proc, command, 10000);
 	if (res != NULL)
 		*res = response->open;

@@ -204,6 +204,7 @@ fn durable_orphan_and_reconnect() {
         77,
         &mut reconnected,
         Some(&mut buf),
+        None,
     );
     assert_eq!(
         (status, reconnected.granted, reconnected.epoch, reconnected.blob_len),
@@ -219,6 +220,7 @@ fn durable_orphan_and_reconnect() {
             &req.client,
             77,
             &mut reconnected,
+            None,
             None
         ),
         TNL_NOT_FOUND

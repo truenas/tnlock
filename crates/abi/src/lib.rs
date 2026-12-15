@@ -44,6 +44,7 @@ pub const CACHE_HANDLE: u32 = 2;
 pub const CACHE_WRITE: u32 = 4;
 
 pub const BLOB_MAX: usize = 1024;
+pub const OWNER_DATA_MAX: usize = 64;
 pub const REC_MAX: usize = 4096;
 pub const PATH_MAX: usize = 8192;
 pub const TAG_MAX: usize = 64;
@@ -359,6 +360,8 @@ pub struct OpenReq {
     /// The tnl_moves() that the server read before the lookup that gave
     /// `path`, or 0 for no check (S11.1).
     pub moves: u64,
+    /// The bytes that the process making the open keeps with it (S6.5).
+    pub owner_data: Datum,
 }
 
 impl Default for OpenReq {
@@ -377,6 +380,7 @@ impl Default for OpenReq {
             args: OpenKind { space: [0; 6] },
             name_key: 0,
             moves: 0,
+            owner_data: Datum::default(),
         }
     }
 }
@@ -445,8 +449,9 @@ pub struct ReconnectRes {
     pub break_to: u32,
     pub flags: u32,
     pub blob_len: u32,
-    pub pad: u32,
+    pub owner_len: u32,
     pub blob: *mut c_void,
+    pub owner_data: *mut c_void,
 }
 
 impl Default for ReconnectRes {
@@ -459,8 +464,9 @@ impl Default for ReconnectRes {
             break_to: 0,
             flags: 0,
             blob_len: 0,
-            pad: 0,
+            owner_len: 0,
             blob: std::ptr::null_mut(),
+            owner_data: std::ptr::null_mut(),
         }
     }
 }
@@ -548,6 +554,7 @@ pub struct OpenInfo {
     pub pid: i32,
     pub durable_ms: u32,
     pub kind: u32,
+    pub owner_data: Datum,
 }
 
 pub const GI_DELEG: u32 = 1;
@@ -702,7 +709,7 @@ const _: () = assert!(
 );
 const _: () = assert!(std::mem::size_of::<Datum>() == 16 && std::mem::offset_of!(Datum, len) == 8);
 const _: () = assert!(
-    std::mem::size_of::<OpenReq>() == 184
+    std::mem::size_of::<OpenReq>() == 200
         && std::mem::offset_of!(OpenReq, name_key) == 168
         && std::mem::offset_of!(OpenReq, moves) == 176
         && std::mem::offset_of!(OpenReq, cookie) == 56
@@ -712,6 +719,7 @@ const _: () = assert!(
         && std::mem::offset_of!(OpenReq, durable_ms) == 112
         && std::mem::offset_of!(OpenReq, break_ms) == 116
         && std::mem::offset_of!(OpenReq, args) == 120
+        && std::mem::offset_of!(OpenReq, owner_data) == 184
 );
 const _: () = assert!(
     std::mem::size_of::<OpenKind>() == 48
@@ -723,12 +731,13 @@ const _: () = assert!(
         && std::mem::offset_of!(LocalOpen, off) == 8
 );
 const _: () =
-    assert!(std::mem::size_of::<OpenInfo>() == 184 && std::mem::offset_of!(OpenInfo, path) == 96);
+    assert!(std::mem::size_of::<OpenInfo>() == 200 && std::mem::offset_of!(OpenInfo, path) == 96);
 const _: () = assert!(
     std::mem::offset_of!(OpenInfo, owner_tag) == 128
         && std::mem::offset_of!(OpenInfo, access) == 144
         && std::mem::offset_of!(OpenInfo, durable_ms) == 176
         && std::mem::offset_of!(OpenInfo, kind) == 180
+        && std::mem::offset_of!(OpenInfo, owner_data) == 184
 );
 const _: () = assert!(
     std::mem::size_of::<GrantInfo>() == 96 && std::mem::offset_of!(GrantInfo, timeout_ms) == 88
@@ -765,7 +774,7 @@ const _: () = assert!(
         && std::mem::offset_of!(Stats, n_refused) == 1008
 );
 const _: () = assert!(std::mem::size_of::<OpenRes>() == 32);
-const _: () = assert!(std::mem::size_of::<ReconnectRes>() == 72);
+const _: () = assert!(std::mem::size_of::<ReconnectRes>() == 80);
 const _: () = assert!(std::mem::size_of::<LockReq>() == 48);
 const _: () = assert!(
     std::mem::size_of::<Event>() == 96
@@ -778,7 +787,9 @@ const _: () = assert!(
 );
 const _: () = assert!(
     std::mem::offset_of!(ReconnectRes, break_to) == 48
+        && std::mem::offset_of!(ReconnectRes, owner_len) == 60
         && std::mem::offset_of!(ReconnectRes, blob) == 64
+        && std::mem::offset_of!(ReconnectRes, owner_data) == 72
 );
 const _: () = assert!(std::mem::size_of::<Key>() == 16);
 const _: () = assert!(

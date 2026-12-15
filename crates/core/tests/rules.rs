@@ -900,6 +900,7 @@ fn reconnect_during_a_break() {
             &req.client,
             9,
             &mut reconnected,
+            None,
             None
         ),
         TNL_OK
@@ -936,6 +937,7 @@ fn reconnect_during_a_break() {
             &req.client,
             10,
             &mut reconnected,
+            None,
             None
         ),
         TNL_OK
@@ -960,6 +962,7 @@ fn reconnect_during_a_break() {
             &req.client,
             11,
             &mut reconnected,
+            None,
             None
         ),
         TNL_OK

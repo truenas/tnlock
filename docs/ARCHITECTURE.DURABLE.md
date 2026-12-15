@@ -18,8 +18,8 @@ and an HA failover.
   only while its OplockState is Held. `tnl_orphan_expired()` makes a
   durable NFS4 open a courtesy orphan at once, whatever its grant
   (S6.6). An orphan keeps its share modes, its grant (frozen), its
-  byte-range locks, its blob (up to 1 KiB) and its cookie. It has no
-  handle.
+  byte-range locks, its blob (up to 1 KiB), its owner data (up to 64
+  bytes) and its cookie. It has no handle.
 - An orphan goes (SPEC S6.3) when a conflicting open purges it, or when
   an operation would break its grant to a state without handle caching,
   since it cannot ack. MS-SMB2 3.3.4.7 closes a durable open with no
@@ -30,14 +30,15 @@ and an HA failover.
   `tnl_fsid_revoke()` and `tnl_grace_end()` purge one too (S11.5,
   S11.6, S6.7). `tnl_reconnect(kind, client, cookie)` also ends it. The
   call gives the orphan to the caller with a new handle, its grant, its
-  locks (same owner values) and its blob. A break in progress comes back
-  with the reconnect. The grant's home moves to the caller only when the
-  old home has ended or holds no live open of the grant, and only a new
-  home gets the break again (S6.4; MS-SMB2 3.3.4.7, 3.3.5.9.12). A
-  persistent orphan can be in a break, and so can an orphan whose break
-  keeps handle caching. So can any orphan after `tnl_fsid_revoke()` with
-  `TNL_REVOKE_GRANTS` alone, which breaks the grant without a purge. A
-  non-persistent orphan then goes at the timeout (S11.6, S6.3).
+  locks (same owner values), its blob and its owner data. A break in
+  progress comes back with the reconnect. The grant's home moves to the
+  caller only when the old home has ended or holds no live open of the
+  grant, and only a new home gets the break again (S6.4; MS-SMB2
+  3.3.4.7, 3.3.5.9.12). A persistent orphan can be in a break, and so
+  can an orphan whose break keeps handle caching. So can any orphan
+  after `tnl_fsid_revoke()` with `TNL_REVOKE_GRANTS` alone, which breaks
+  the grant without a purge. A non-persistent orphan then goes at the
+  timeout (S11.6, S6.3).
 - An orphan that goes closes as `tnl_close()` would (SPEC S6.3). MS-SMB2
   closes a durable open that expires, or that a break leaves without a
   connection (3.3.6.2, 3.3.4.6, 3.3.4.7), as 3.3.4.17 does, and that
@@ -220,6 +221,7 @@ An export or import carries these fields for one durable open:
 - lease key, and the grant's kind, state, epoch and `break_ms`
 - `durable_ms`
 - blob
+- owner data
 - tag
 - its byte-range locks (owner, offset, length, kind, flags)
 

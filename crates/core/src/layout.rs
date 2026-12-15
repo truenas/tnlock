@@ -3,7 +3,9 @@
 //! slot tables. Undo logs live in context slots. Slot 0 is never used, so 0
 //! means "none" in every link, and zeroed memory is empty.
 
-use crate::abi::{Config, Event, FileId, Key, BLOB_MAX, ID_WORDS, OWNER_TAG_MAX, PATH_MAX};
+use crate::abi::{
+    Config, Event, FileId, Key, BLOB_MAX, ID_WORDS, OWNER_DATA_MAX, OWNER_TAG_MAX, PATH_MAX,
+};
 pub use crate::fixed::*;
 use crate::lock::RLock;
 use crate::records::RecKey;
@@ -984,13 +986,17 @@ pub struct WaiterSlot {
     pub _pad: [u32; 6],
 }
 
+/// The blob and the owner data of an open (S6.5). An open with neither has
+/// no slot, so it writes no length.
 #[repr(C, align(64))]
 pub struct BlobSlot {
     pub header: SlotHdr,
-    /// The blob's length, kept with the blob so that an open without one
-    /// writes no length.
     pub len: AtomicU32,
+    pub owner_len: AtomicU32,
     pub data: Wide<[u8; BLOB_MAX]>,
+    /// After the blob, so that an open with a blob and no owner data writes
+    /// the cache lines that it would if this were not here.
+    pub owner_data: Wide<[u8; OWNER_DATA_MAX]>,
 }
 
 /// An open's path and tag (S11.1). The first slot's `len` is path bytes |
@@ -2107,7 +2113,7 @@ const _: () = assert!(std::mem::size_of::<LockSlot>() == 128);
 const _: () = assert!(
     std::mem::size_of::<WaiterSlot>() == 192 && std::mem::offset_of!(WaiterSlot, event) == 40
 );
-const _: () = assert!(std::mem::size_of::<BlobSlot>() == 1088);
+const _: () = assert!(std::mem::size_of::<BlobSlot>() == 1152);
 const _: () = assert!(std::mem::size_of::<CookieSlot>() == 64);
 const _: () =
     assert!(std::mem::size_of::<RecHdr>() == 72 && std::mem::size_of::<RecHdr>() + RECS_MAX == 512);

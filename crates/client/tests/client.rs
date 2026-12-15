@@ -359,7 +359,8 @@ fn a_durable_open_outlives_its_owner_and_comes_back() {
     let mut req = Open {
         client,
         cookie: 5,
-        blob: b"owner",
+        blob: b"record",
+        owner_data: b"request 3",
         ..Open::new(
             Kind::Nfs4(Nfs4Open { share_access: NFS_READ, share_deny: NFS_DENY_NONE }),
             file_id,
@@ -372,11 +373,18 @@ fn a_durable_open_outlives_its_owner_and_comes_back() {
 
     let mut ctx = region.attach();
     assert_eq!(ctx.file_info(&file_id).expect("info").orphans, 1);
-    assert_eq!(ctx.orphan_get(KIND_NFS4, &client, 5).expect("blob"), b"owner");
+    let kept = ctx.orphan_get(KIND_NFS4, &client, 5).expect("orphan");
+    assert_eq!(
+        (kept.blob.as_slice(), kept.owner_data.as_slice()),
+        (&b"record"[..], &b"request 3"[..])
+    );
     // A cookie names an open only within its protocol (S6.1).
     assert!(matches!(ctx.reconnect(KIND_SMB2, &client, 5), Err(Error::NotFound)));
     let back = ctx.reconnect(KIND_NFS4, &client, 5).expect("reconnect");
-    assert_eq!((back.file, back.blob.as_slice()), (file_id, &b"owner"[..]));
+    assert_eq!(
+        (back.file, back.blob.as_slice(), back.owner_data.as_slice()),
+        (file_id, &b"record"[..], &b"request 3"[..])
+    );
     assert_eq!(ctx.file_info(&file_id).expect("info").orphans, 0);
     ctx.close(back.handle).expect("close");
 }
@@ -404,7 +412,7 @@ fn listings_show_opens_locks_records_and_processes() {
     let mut handles = Vec::new();
     for ino in [10, 11] {
         let mut req = smb2(file(ino), key(1, 1), ACC_READ_DATA, TNL_READ);
-        (req.path, req.tag) = (b"/mnt/tank/listed", b"alice");
+        (req.path, req.tag, req.owner_data) = (b"/mnt/tank/listed", b"alice", b"slot 7");
         handles.push(ctx.open(&req).expect("open").handle);
     }
     let lock_req = LockReq {
@@ -423,8 +431,8 @@ fn listings_show_opens_locks_records_and_processes() {
         files += 1;
         for open_view in view.opens() {
             assert_eq!(
-                (open_view.path(), open_view.tag(), open_view.owner_tag()),
-                (&b"/mnt/tank/listed"[..], &b"alice"[..], &b"smb"[..])
+                (open_view.path(), open_view.tag(), open_view.owner_tag(), open_view.owner_data()),
+                (&b"/mnt/tank/listed"[..], &b"alice"[..], &b"smb"[..], &b"slot 7"[..])
             );
             assert_eq!(open_view.access, ACC_READ_DATA);
             opens += 1;
