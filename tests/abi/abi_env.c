@@ -29,7 +29,9 @@ struct stress_shm *stress_shm;
 static pid_t daemon_pid;
 static tnl_ctx *attached[32];
 static int nattached;
-static struct peer *peers[32];
+/* Each running peer has a copy of its struct peer here. env_down stops the
+ * peers after the test returns, when the test's own struct is gone. */
+static struct peer peers[32];
 static int npeers;
 
 enum pop {
@@ -234,12 +236,23 @@ int env_up(int test_index)
 	return -ETIMEDOUT;
 }
 
+/* Kills a peer, waits for it to exit and closes its pipes. */
+static void peer_stop(const struct peer *remote)
+{
+	int wait_status;
+
+	kill(remote->pid, SIGKILL);
+	waitpid(remote->pid, &wait_status, 0);
+	close(remote->wfd);
+	close(remote->rfd);
+}
+
 void env_down(void)
 {
 	int wait_status;
 
 	for (int i = npeers - 1; i >= 0; i--)
-		peer_kill(peers[i]);
+		peer_stop(&peers[i]);
 	npeers = 0;
 	for (int i = nattached - 1; i >= 0; i--)
 		api.detach(attached[i]);
@@ -516,8 +529,8 @@ int peer_start(struct peer *remote)
 		close(command_pipe[1]);
 		close(reply_pipe[0]);
 		for (int i = 0; i < npeers; i++) {
-			close(peers[i]->wfd);
-			close(peers[i]->rfd);
+			close(peers[i].wfd);
+			close(peers[i].rfd);
 		}
 		peer_loop(command_pipe[0], reply_pipe[1]);
 		_exit(0);
@@ -527,7 +540,7 @@ int peer_start(struct peer *remote)
 	remote->wfd = command_pipe[1];
 	remote->rfd = reply_pipe[0];
 	if (npeers < 32)
-		peers[npeers++] = remote;
+		peers[npeers++] = *remote;
 	if (readall(remote->rfd, &REPLY, sizeof(REPLY), 3000) != 0)
 		return PEER_DEAD;
 	return REPLY.rc;
@@ -535,14 +548,17 @@ int peer_start(struct peer *remote)
 
 void peer_kill(struct peer *remote)
 {
-	int wait_status;
-
 	if (remote->pid <= 0)
 		return;
-	kill(remote->pid, SIGKILL);
-	waitpid(remote->pid, &wait_status, 0);
-	close(remote->wfd);
-	close(remote->rfd);
+	/* The peer leaves the list, since its pid and its fds may be reused once
+	 * it is stopped. */
+	for (int i = 0; i < npeers; i++) {
+		if (peers[i].pid == remote->pid) {
+			peers[i] = peers[--npeers];
+			break;
+		}
+	}
+	peer_stop(remote);
 	remote->pid = 0;
 }
 
