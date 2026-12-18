@@ -158,7 +158,7 @@ tests/c tests `unprivileged`, `bell_ids`, `protect_config`,
   it off. The file must be root's own and writable by no one else, and
   is reached with no link, so only root can turn protection off. A file
   that fails these checks is ignored with a warning, and protection
-  stays on. `ARCHITECTURE.md`, "The region's mapping", has the
+  stays on. `docs/README.md`, "The region's mapping", has the
   mechanism.
 
 ## 3. Deployment

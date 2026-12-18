@@ -27,7 +27,7 @@ protocols.
 
 ## 2. Calls by operation
 
-Every call names a file by its `tnl_fileid`, made as ARCHITECTURE.md
+Every call names a file by its `tnl_fileid`, made as docs/README.md
 (File identity) says. The id holds `f_fsid` of the file's filesystem
 (never the device number), the inode and its generation. For a stream it
 also holds `tnl_stream_hash()` of the server's stored name of the

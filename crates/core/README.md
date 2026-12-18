@@ -61,7 +61,7 @@ state words read as one 64-bit atomic (`SlotHdr::gen_state`). A
 free-list link and the table's own word (`aux`) follow. A handle names
 its open slot by index and by the low 21 bits of that slot's generation.
 It names its file's slot too. A stale handle is refused until the open slot's
-generation wraps those bits (`docs/ARCHITECTURE.md`, Limits).
+generation wraps those bits (`docs/README.md`, Limits).
 
 ## A change
 

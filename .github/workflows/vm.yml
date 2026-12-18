@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Runs the checks of CONTRIBUTING.md's "Before a commit" as root, in a
+# virtual machine on the kernel of a TrueNAS nightly, through scripts/vm.sh
+# and scripts/check.sh. As root, the tests check how tnlockd learns of
+# mounts and names them. That uses calls that only recent kernels have,
+# such as the mount events of fanotify. A hosted runner has the kernel that
+# GitHub chooses, which may lack them. ci.yml runs the same checks as a
+# normal user, on arm64 too. The machine runs on amd64.
+name: vm
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      train:
+        description: The TrueNAS train whose kernel the machine boots, such as master or 26
+        type: string
+        default: master
+  schedule:
+    - cron: "23 5 * * 1"
+
+# A scheduled run and a push to master have the same ref. The event's name
+# keeps one from cancelling the other.
+concurrency:
+  group: vm-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # A new value makes the next run fetch the Debian image again.
+  IMAGE_VERSION: v1
+
+jobs:
+  test:
+    name: tests as root on the TrueNAS kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      VM: .github/workflows/scripts/vm.sh
+      CHECK: .github/workflows/scripts/check.sh
+    steps:
+      - uses: actions/checkout@v4
+      - name: QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils \
+            seabios cloud-image-utils
+      - name: Cache the Debian image
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vm/debian.qcow2
+          key: debian-13-generic-amd64-${{ env.IMAGE_VERSION }}
+      - name: Debian image and TrueNAS kernel
+        env:
+          TRAIN: ${{ inputs.train || 'master' }}
+        run: |
+          "$VM" fetch "$TRAIN"
+      - name: Boot
+        timeout-minutes: 10
+        run: |
+          "$VM" boot
+      - name: Tools and the TrueNAS kernel
+        timeout-minutes: 20
+        run: |
+          "$VM" provision
+      - name: Copy the tree
+        run: |
+          "$VM" copy
+      - name: Crates
+        run: |
+          "$VM" run "$CHECK" crates
+      - name: Build
+        id: build
+        run: |
+          "$VM" run "$CHECK" build
+      # Each check below runs when the build passed, even if a check before
+      # it failed. So one failure hides no other.
+      - name: Rust tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$VM" run "$CHECK" rust
+      - name: C conformance suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$VM" run "$CHECK" conformance
+      - name: Kills, threads and forks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$VM" run "$CHECK" stress
+      - name: Second ABI test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$VM" run "$CHECK" abi
+      - name: Multi-process tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$VM" run "$CHECK" mp
+      - name: Examples
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$VM" run "$CHECK" examples
+      - name: tnlock-client
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$VM" run "$CHECK" client
+      - name: The suites fail on the null library
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$VM" run "$CHECK" null
+      - name: Console and kernel log
+        if: ${{ failure() }}
+        run: |
+          "$VM" logs

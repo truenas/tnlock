@@ -200,7 +200,7 @@ instance. No orphan is left to hold SMB off during that grace period
 
 - Orphans are kept under their file's `tnl_fileid`, whose `fsid` is the
   dataset's `f_fsid`. That is the same on both controllers and after a
-  reboot (ARCHITECTURE.md, File identity). If ZFS replaced a dataset's
+  reboot (docs/README.md, File identity). If ZFS replaced a dataset's
   fsid guid at load, the dataset's orphans match nothing. Reconnects
   fail, and the orphans expire.
 

@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Runs the checks of CONTRIBUTING.md's "Before a commit" on hosted runners,
+# through scripts/check.sh. They run as a normal user. So the tests that
+# need root skip. The tests of the refusals run instead. vm.yml runs the
+# checks as root, on the kernel of a TrueNAS nightly. These run on
+# arm64 as well as on amd64, because x86 keeps stores in an order that
+# arm64 does not (AGENTS.md). On arm64 they build and run every target.
+# That covers the list's check that only compiles for arm64. The Miri lanes
+# take much longer. So they run each week and when started by hand. The
+# performance gate needs a quiet machine and a previous build. So it does
+# not run here.
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
+
+# A scheduled run and a push to master have the same ref. The event's name
+# keeps one from cancelling the other.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  RUST_BACKTRACE: "1"
+
+jobs:
+  test:
+    name: lint, build and tests on ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      CHECK: .github/workflows/scripts/check.sh
+    steps:
+      - uses: actions/checkout@v4
+      # The arm64 image may come without rustup or a C compiler.
+      - name: Toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+              sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+            PATH=$HOME/.cargo/bin:$PATH
+          fi
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          rustup component add --toolchain 1.100.0 clippy rustfmt
+          if ! command -v cc >/dev/null || ! command -v nm >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y gcc binutils
+          fi
+          echo "Linux $(uname -r)"
+      # The scripts run cargo with --offline. So the crates that the lock
+      # files pin are fetched first.
+      - name: Crates
+        id: crates
+        run: |
+          "$CHECK" crates
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: |
+          "$CHECK" lint
+      - name: Format
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          "$CHECK" format
+      - name: Clippy, warnings are errors
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          "$CHECK" clippy
+      - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
+        run: |
+          "$CHECK" build
+      # Each check below runs when the build passed, even if a check before
+      # it failed. So one failure hides no other.
+      - name: Rust tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" rust
+      - name: C conformance suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" conformance
+      - name: Kills, threads and forks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" stress
+      - name: Exports
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" exports
+      - name: Second ABI test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" abi
+      - name: Multi-process tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" mp
+      - name: Examples
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" examples
+      - name: tnlock-client
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" client
+      - name: The suites fail on the null library
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" null
+
+  # The Miri lanes of CONTRIBUTING.md, except the one under Tree Borrows.
+  # That one takes far longer than the others.
+  miri:
+    name: miri lanes
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      MIRIFLAGS: -Zmiri-disable-isolation
+    steps:
+      - uses: actions/checkout@v4
+      # --allow-downgrade takes the newest nightly that has Miri.
+      - name: Nightly toolchain with Miri
+        run: |
+          rustup toolchain install nightly --profile minimal \
+            --component miri,rust-src --allow-downgrade --no-self-update
+      # Miri builds a standard library for each target from rust-src. That
+      # fetches crates too. The lanes then run offline.
+      - name: Crates and standard libraries
+        id: setup
+        run: |
+          cargo +nightly fetch --locked
+          cargo +nightly miri setup
+          cargo +nightly miri setup --target aarch64-unknown-linux-gnu
+      - name: Stacked Borrows
+        run: cargo +nightly miri test --offline -p tnl_core --test heap
+      - name: Threads
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          TNL_MIRI_THREADS: "1"
+        run: >-
+          cargo +nightly miri test --offline -p tnl_core --test heap --
+          --include-ignored
+      - name: Threads on arm64
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          TNL_MIRI_THREADS: "1"
+        run: >-
+          cargo +nightly miri test --offline --target aarch64-unknown-linux-gnu
+          -p tnl_core --test heap -- --include-ignored

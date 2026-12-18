@@ -45,7 +45,7 @@
   change (`docs/ARCHITECTURE.ENGINE.md`).
 - Every C entry point that touches the region opens a `Window`
   (`crates/core/src/protect.rs`) before its first access, and a listing
-  suspends it around each callback (SPEC S10.8, `docs/ARCHITECTURE.md`,
+  suspends it around each callback (SPEC S10.8, `docs/README.md`,
   "The region's mapping"). A new entry point does the same. With write
   protection on, one without a window faults at its first write.
 - Compile-time asserts in `crates/core/src/layout.rs` fix the record

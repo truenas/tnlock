@@ -18,7 +18,7 @@ marked "new".
 - Links are 32-bit slot indexes, so each process can map the region at
   any address. Every slot has a generation. A handle carries the low 21
   bits of its open slot's generation. So a stale handle names a reused
-  slot only once those bits wrap (ARCHITECTURE.md, Limits).
+  slot only once those bits wrap (docs/README.md, Limits).
 - tnlock stores what decides conflicts. Protocol state (sessions,
   stateids, seqids) stays in the servers, or is stored as opaque bytes
   (tags, blobs, records).
@@ -35,7 +35,7 @@ marked "new".
 | Cookie | (client, cookie) | 24 | COOKIE |
 
 - A file is keyed by (fsid, ino, gen, pad, stream), 32 bytes, with every
-  field compared (SPEC S2.1; ARCHITECTURE.md, File identity). A key of
+  field compared (SPEC S2.1; docs/README.md, File identity). A key of
   (dev, ino), with the rest folded in by the caller, would not do.
   `st_dev` changes at a remount and differs between nodes, and a fold
   can make two files one. `f_fsid` is the dataset's fsid guid on ZFS.
@@ -73,7 +73,7 @@ marked "new".
 | Stripes | file stripes: the file buckets / 64, within 64 to 4096 (4096 at the default). Cookie stripes: the cookie buckets / 256, within 16 to 1024. Record stripes: the same for the record buckets | 576 B: lock word, holder's log, 64 combining slots and their bitmap, the counts of the rename holds that mark it (S3.9), its reserved names (S3.8), its files' directory leases and delegations (S4.12) and the directory changes that run in it (S4.13), and then the number of the last move that visited it (S11.1). That number comes last, so that the combining slots keep their place on the lock's cache line |
 | Buckets | files: power of two >= `max_files`. Grants: 64 per file stripe. Cookies: power of two >= 2 x `max_files`. Records: power of two >= `max_files` | 4 B heads |
 | Deadlines | one per file stripe | 8 B: the earliest break timeout, orphan or orphan grant expiry, or end of a hold (S4.11) of its files |
-| FILE | `max_files`, at most 2^21 - 1 (ARCHITECTURE.md, "Limits") | 192 B |
+| FILE | `max_files`, at most 2^21 - 1 (docs/README.md, "Limits") | 192 B |
 | OPEN | 2 x `max_files` | 256 B: the fields, then a path and tag up to 112 B (S11.1), then the bytes of an I/O open (S3.7) |
 | GRANT, LOCK | `max_files` each | 128 B |
 | WAITER/EVENT | 2 x `max_files` + 4096 | 192 B |
@@ -481,7 +481,7 @@ Take:
    NFS servers. Its form of this is built (SPEC S10.8). Where the CPU
    and the kernel have protection keys, a process tags the region with a
    key (`pkey_mprotect`), and its threads may write it only inside a
-   tnlock call (ARCHITECTURE.md, "The region's mapping"). Intel has the
+   tnlock call (docs/README.md, "The region's mapping"). Intel has the
    keys since Skylake-SP and AMD since Zen 3.
 
 Do not take:
@@ -523,13 +523,13 @@ Do not take:
 
 ## 10. Open questions
 
-Decided (ARCHITECTURE.md, Decisions):
+Decided (docs/README.md, Decisions):
 
 1. One region per node, with the dataset in the key. A region per
    dataset gives nothing the key prefix does not. It costs a context and
    an event fd per dataset in every process. A rollback or a receive is
    followed by a revoke of the dataset's fsid. tnlockd also revokes an
-   fsid whose last mount goes (ARCHITECTURE.md, File identity).
+   fsid whose last mount goes (docs/README.md, File identity).
 2. The OPEN tag in a side chunk (128 B opens plus 64 B), not inline.
    Built otherwise: the open slot is 256 B. The path and tag sit inline
    in its second half, or in NAME slots past 112 B (section 3).

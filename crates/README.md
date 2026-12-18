@@ -53,5 +53,5 @@ Two things hold across the workspace:
   `../include/tnlock.h` and sets the SONAME from it. `../ABI.md` says
   what the version covers.
 
-Design documents: `../docs/ARCHITECTURE.md` lists them. The rules the
+Design documents: `../docs/README.md` lists them. The rules the
 engine implements are in `../SPEC.md`, cited in the code by section.

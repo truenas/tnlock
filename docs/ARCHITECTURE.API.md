@@ -90,7 +90,7 @@ file's lock. It hands what it read to a callback outside every lock,
 with a cursor to page it.
 
 The file id is `{fsid, ino, gen, pad, stream}`, and tnlock compares
-every field (S2.1; ARCHITECTURE.md, File identity). The caller folds
+every field (S2.1; docs/README.md, File identity). The caller folds
 nothing into it.
 
 The header's version is 1. Nothing has been released, and nothing

@@ -20,7 +20,7 @@ rules, the C ABI, the tests and the design documents are all here.
 | `include/tnlock_iter.h` | the listing calls, for status tools |
 | `include/tnlock_private.h` | the calls of tnlockd and tnlockctl, not installed |
 | `examples/` | small C and Rust programs that use the library as servers do, and `run.sh`, which runs them |
-| `docs/ARCHITECTURE.md` | the design, with an index of the other documents |
+| `docs/README.md` | the design, with an index of the other documents |
 | `docs/SPEC-ALIGNMENT.md` | each rule and the MS-FSA, MS-SMB2 and RFC 8881 sections it follows |
 | `docs/GAPS.md` | what the library covers, and what is missing |
 | `crates/` | the Rust crates: the C ABI's types, the engine, the library, the tools, and `tnlock-client` for Rust servers (`crates/README.md`) |
@@ -30,6 +30,7 @@ rules, the C ABI, the tests and the design documents are all here.
 | `tests/abi/` | a second C ABI test, written with the engine |
 | `tests/mp/` | tests between processes: a peer that corrupts the region, and one that rewrites its layout (`tests/mp/README.md`) |
 | `bench/` | the benchmark harness and the gate scripts |
+| `.github/workflows/` | the checks that run on GitHub for each push and pull request, on amd64 and arm64 runners and as root in a virtual machine on the TrueNAS kernel |
 | `CONTRIBUTING.md` | the rules for changing this repository |
 
 ## Build

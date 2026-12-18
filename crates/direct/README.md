@@ -61,7 +61,7 @@ never run, finds its mailbox still posted and runs the request itself.
 
 Each entry point that touches the region opens a write window first,
 and a listing suspends it around each callback (S10.8,
-`docs/ARCHITECTURE.md`, "The region's mapping"). The tools build
+`docs/README.md`, "The region's mapping"). The tools build
 `imp.rs` and `list.rs` in too, but not `config.rs`. They read no
 `write_protect`, so their windows stay closed. tnlockd builds
 `settings.rs` in as well, to read `scrub` by the same rules

@@ -4,7 +4,7 @@
 
 `tnlockd` keeps a node's region, and `tnlockctl` shows what the region
 holds. Neither is on the call path. Servers attach to the region, and
-run every call in their own process (ARCHITECTURE.md). Both tools are in
+run every call in their own process (docs/README.md). Both tools are in
 `crates/tools/`, and reach the region through the direct library linked
 in. tnlockctl uses only the calls of `include/tnlock.h` and
 `include/tnlock_iter.h` (S10, S11), and four of
