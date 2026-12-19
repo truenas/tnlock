@@ -6,6 +6,9 @@
  * and open while that end goes on. The test fails if the fork took a
  * quarter of the end's time or more, or if the child failed. With a
  * library whose daemon ends owners it skips, with exit status 77.
+ * The fork falls well inside the end only if the end takes END_MIN_US or
+ * more. A shorter end repeats the run with twice the opens, as long as
+ * that stays within MAX_OPENS. Otherwise the test skips as well.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -22,6 +25,12 @@
 /* How long the run waits for its thread to start or its child to end. A
  * fork that copied a lock that another thread held would hang its child. */
 #define HANG_US 30000000
+/* How long the end must take. The fork starts about 2 ms into it. */
+#define END_MIN_US 20000
+/* The most opens of a run. Its region of 1.25 times as many files is
+ * about the size of the default one (DEFAULT_MAX_FILES in
+ * crates/core/src/layout.rs). */
+#define MAX_OPENS 800000
 
 static tnl_ctx *ctx;
 static _Atomic int started;
@@ -72,27 +81,17 @@ static void *ender(void *arg)
 	return NULL;
 }
 
-int main(int argc, char **argv)
+/* One run with `opens` opens in a new region at `path`. It gives 2 if the
+ * region or an open fails, 1 if the ending thread does not start, and 0
+ * otherwise, with the fork's time and the child's wait status. */
+static int run(const char *path, int opens, uint64_t *fork_us, int *wait_status)
 {
-	tnl_config cfg = { .size = sizeof(cfg), .max_files = 1 << 17,
+	tnl_config cfg = { .size = sizeof(cfg), .max_files = (uint32_t)(opens + opens / 4),
 			   .break_timeout_ms = 200 };
-	int opens = argc > 2 ? atoi(argv[2]) : 100000, wait_status = 0;
-	uint64_t start, fork_us, deadline;
-	char path[128];
+	uint64_t start, deadline;
 	pthread_t thread;
 	pid_t pid;
 
-	if (argc < 2) {
-		fprintf(stderr, "usage: tnl_fork <lib.so> [opens]\n");
-		return 2;
-	}
-	api_load(argv[1]);
-	if (api.info() & TNL_INFO_DAEMON) {
-		printf("tnl_fork: skipped, a daemon ends owners\n");
-		return 77;
-	}
-	snprintf(path, sizeof(path), "%s/region",
-		 shmdir_make("/dev/shm/tnl-fork"));
 	if (api.serve(path, &cfg) != 0 || api.attach(path, &ctx) != 0)
 		return 2;
 	for (int i = 0; i < opens; i++) {
@@ -106,6 +105,7 @@ int main(int argc, char **argv)
 			return 2;
 		}
 	}
+	atomic_store(&started, 0);
 	if (pthread_create(&thread, NULL, ender, NULL) != 0)
 		return 2;
 	deadline = now_us() + HANG_US;
@@ -121,19 +121,52 @@ int main(int argc, char **argv)
 	pid = fork();
 	if (pid == 0)
 		child(path);
-	fork_us = now_us() - start;
-	if (!wait_child(pid, &wait_status))
+	*fork_us = now_us() - start;
+	if (!wait_child(pid, wait_status))
 		fprintf(stderr, "tnl_fork: the child did not end in %d s\n", HANG_US / 1000000);
 	pthread_join(thread, NULL);
 	api.shutdown(path);
 	printf("tnl_fork: %d opens, end %llu us, fork %llu us, child %s\n", opens,
-	       (unsigned long long)end_us, (unsigned long long)fork_us,
-	       WIFEXITED(wait_status) && WEXITSTATUS(wait_status) == 0 ? "ok" : "failed");
-	if (end_us < 20000) {
-		fprintf(stderr, "tnl_fork: the end was too short to tell\n");
+	       (unsigned long long)end_us, (unsigned long long)*fork_us,
+	       WIFEXITED(*wait_status) && WEXITSTATUS(*wait_status) == 0 ? "ok" : "failed");
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	int opens = argc > 2 ? atoi(argv[2]) : 100000, wait_status = 0, status;
+	uint64_t fork_us = 0;
+	const char *dir;
+	char path[128];
+
+	if (argc < 2 || opens < 1 || opens > MAX_OPENS) {
+		fprintf(stderr, "usage: tnl_fork <lib.so> [opens, from 1 to %d]\n", MAX_OPENS);
 		return 2;
 	}
-	if (!WIFEXITED(wait_status) || WEXITSTATUS(wait_status) != 0)
-		return 1;
+	api_load(argv[1]);
+	if (api.info() & TNL_INFO_DAEMON) {
+		printf("tnl_fork: skipped, a daemon ends owners\n");
+		return 77;
+	}
+	dir = shmdir_make("/dev/shm/tnl-fork");
+	for (int round = 0;; round++) {
+		snprintf(path, sizeof(path), "%s/region%d", dir, round);
+		status = run(path, opens, &fork_us, &wait_status);
+		if (status != 0)
+			return status;
+		/* A child that failed fails the test, whatever the end took. */
+		if (!WIFEXITED(wait_status) || WEXITSTATUS(wait_status) != 0)
+			return 1;
+		if (end_us >= END_MIN_US)
+			break;
+		if (opens > MAX_OPENS / 2) {
+			printf("tnl_fork: skipped, %d opens ended in under %d ms\n", opens,
+			       END_MIN_US / 1000);
+			return 77;
+		}
+		opens *= 2;
+		fprintf(stderr, "tnl_fork: the end took under %d ms, so the run repeats "
+			"with %d opens\n", END_MIN_US / 1000, opens);
+	}
 	return fork_us * 4 < end_us ? 0 : 1;
 }
