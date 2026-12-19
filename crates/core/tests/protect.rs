@@ -3,9 +3,13 @@
 //! process that turns it on tags its regions with its key. A thread writes
 //! them only inside a window and reads them at any time. Each test runs in
 //! a forked child, since a key changes the whole process. On a CPU without
-//! protection keys, the tests that need them say they skipped.
+//! protection keys, the tests that need them say they skipped. tnlock
+//! protects regions only on x86_64 (crates/core/src/protect.rs). So on
+//! another CPU those tests are not built, and the test of a process without
+//! keys checks that it says why and runs unprotected.
 
 mod common;
+#[cfg(target_arch = "x86_64")]
 use std::io::Write;
 use tnl_core::abi::Config;
 use tnl_core::layout::{create_region, map_region, Region};
@@ -24,10 +28,14 @@ const NO_KEYS: i32 = 77;
 /// Says on stderr that the calling test skipped, and why. libtest captures
 /// what eprintln! prints for a test that passes, but not a write to the
 /// stderr handle.
+/// With TNL_TEST_SKIP_FAILS set, as in the checks on GitHub, the skip fails the test.
+#[cfg(target_arch = "x86_64")]
 fn skipped(why: &str) {
     let thread = std::thread::current();
     let test = thread.name().filter(|name| *name != "main").unwrap_or("a test");
     let notice = format!("\nskipped: {}: {}\n", test, why);
+    let skips_fail = std::env::var_os("TNL_TEST_SKIP_FAILS").is_some();
+    assert!(!skips_fail, "{}, and TNL_TEST_SKIP_FAILS makes a skip fail", notice.trim());
     let _ = std::io::stderr().write_all(notice.as_bytes());
 }
 
@@ -64,6 +72,7 @@ fn in_child(body: impl FnOnce() -> i32) -> i32 {
 /// Runs a test that needs protection keys in a child that has them on,
 /// with `region_name`'s region mapped. A status of NO_KEYS says it
 /// skipped.
+#[cfg(target_arch = "x86_64")]
 fn with_keys(region_name: &str, body: impl FnOnce(&Region) -> i32) -> i32 {
     let dir = common::test_dir(region_name);
     let path = &dir.path;
@@ -89,6 +98,7 @@ fn touch(region: &Region) {
 
 /// The ProtectionKey of this process's mapping at `base`, from
 /// /proc/self/smaps.
+#[cfg(target_arch = "x86_64")]
 fn smaps_key(base: *mut u8) -> Option<i32> {
     let smaps = std::fs::read_to_string("/proc/self/smaps").ok()?;
     let start = format!("{:08x}-", base as usize);
@@ -145,6 +155,7 @@ fn protection_without_keys_says_why_and_changes_nothing() {
 
 /// With protection on, a mapped and locked region carries the process's
 /// key. A write inside a window lands, and one after it faults.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn a_write_outside_a_window_faults() {
     let status = with_keys("protect-write", |region| {
@@ -163,6 +174,7 @@ fn a_write_outside_a_window_faults() {
 
 /// A suspended window, as around a listing's callback, takes the right to
 /// write away.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn a_suspended_window_lets_no_write_through() {
     let status = with_keys("protect-suspend", |region| {
@@ -177,6 +189,7 @@ fn a_suspended_window_lets_no_write_through() {
 
 /// A thread that existed before the key was taken starts with no access.
 /// The read check lets it read, and it still cannot write.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn an_older_thread_may_read_but_not_write() {
     let dir = common::test_dir("protect-thread");
@@ -212,6 +225,7 @@ fn an_older_thread_may_read_but_not_write() {
 
 /// A child forked from a protected process keeps the key, the tags and
 /// the rights, so it cannot write the region it inherits.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn a_forked_child_cannot_write_the_region() {
     let status = with_keys("protect-fork", |region| {

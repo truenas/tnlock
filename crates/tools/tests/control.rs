@@ -298,9 +298,12 @@ fn an_argument_that_is_not_utf8_gets_the_usage() {
 
 /// Says on stderr, which the harness does not hide, that the running test
 /// skipped some of its checks, and why.
+/// With TNL_TEST_SKIP_FAILS set, as in the checks on GitHub, the skip fails the test.
 fn skipped(why: &str) {
     let thread = std::thread::current();
     let notice = format!("\n{}: skipped: {}\n", thread.name().unwrap_or("a test"), why);
+    let skips_fail = std::env::var_os("TNL_TEST_SKIP_FAILS").is_some();
+    assert!(!skips_fail, "{}, and TNL_TEST_SKIP_FAILS makes a skip fail", notice.trim());
     let _ = std::io::stderr().write_all(notice.as_bytes());
 }
 

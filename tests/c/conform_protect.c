@@ -354,15 +354,21 @@ static void run_child(const char *what, const char *config, struct child *child)
 		child->status = WEXITSTATUS(wait_status);
 }
 
-/* Whether this CPU and kernel have protection keys. */
+/* Whether this CPU and kernel have protection keys that tnlock uses. It
+ * uses them only on x86_64 (crates/core/src/protect.rs), so a process on
+ * another CPU has none, whatever pkey_alloc() can give. */
 static int have_keys(void)
 {
+#if defined(__x86_64__)
 	int probe = pkey_alloc(0, 0);
 
 	if (probe < 0)
 		return 0;
 	pkey_free(probe);
 	return 1;
+#else
+	return 0;
+#endif
 }
 
 /* Makes `name` in the run's directory, a file holding `text` with `mode`,

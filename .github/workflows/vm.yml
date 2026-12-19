@@ -4,8 +4,9 @@
 # and scripts/check.sh. As root, the tests check how tnlockd learns of
 # mounts and names them. That uses calls that only recent kernels have,
 # such as the mount events of fanotify. A hosted runner has the kernel that
-# GitHub chooses, which may lack them. ci.yml runs the same checks as a
-# normal user, on arm64 too. The machine runs on amd64.
+# GitHub chooses, which may lack them. ci.yml runs the same checks as root
+# on hosted runners, on arm64 too, and the refusals as a normal user. The
+# machine runs on amd64.
 name: vm
 
 on:

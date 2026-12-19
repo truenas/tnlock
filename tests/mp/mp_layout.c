@@ -14,9 +14,12 @@
  * header's layout and reads it back, and a fresh attach must still
  * succeed, from the end copy, with the library's warning that it took
  * that copy. Then it inverts the same word of the end copy, and a fresh
- * attach must refuse the region. The control is the attach of a sound
- * region, which must succeed, so a refusal for some other reason cannot
- * be mistaken for the check working.
+ * attach must refuse the region, with the library's warning that both
+ * copies fail. The control is the attach of a sound region, which must
+ * succeed, so a refusal for some other reason cannot be mistaken for the
+ * check working. The test reads what the library says at each attach and
+ * checks it, so a run that passes leaves none of those warnings in its
+ * output.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -50,18 +53,62 @@ static volatile uint32_t *end_word(unsigned long end, unsigned long off)
 	return (volatile uint32_t *)(end - END_COPY + off - END_SHIFT);
 }
 
+/* What the library says when it attaches from the end copy, and when it
+ * refuses a region whose copies both fail (crates/core/src/fixed.rs). */
+#define END_COPY_WARNING "uses the copy at the region's end"
+#define BOTH_COPIES_WARNING "both copies of a region's fixed block fail their checksums"
+
+/* Attaches the region at `path`, and puts in `said` what the library
+ * wrote on stderr meanwhile, instead of passing it on. */
+static int attach_said(const char *path, tnl_ctx **ctx, char *said, size_t size)
+{
+	int saved = dup(2), pipe_fds[2], status;
+	size_t len = 0;
+	ssize_t got;
+
+	said[0] = 0;
+	if (saved < 0)
+		return -errno;
+	if (pipe2(pipe_fds, O_CLOEXEC) != 0) {
+		status = -errno;
+		close(saved);
+		return status;
+	}
+	dup2(pipe_fds[1], 2);
+	close(pipe_fds[1]);
+	status = api.attach(path, ctx);
+	/* With stderr back, no writer holds the pipe, so the reads below end
+	 * once they have what the attach wrote. */
+	dup2(saved, 2);
+	close(saved);
+	while (len < size - 1 && (got = read(pipe_fds[0], said + len, size - 1 - len)) > 0)
+		len += (size_t)got;
+	said[len] = 0;
+	close(pipe_fds[0]);
+	return status;
+}
+
+/* Whether `said` is one line that holds `words`. */
+static int said_once(const char *said, const char *words)
+{
+	const char *newline = strchr(said, '\n');
+
+	return strstr(said, words) != NULL && newline != NULL && newline[1] == 0;
+}
+
 /* Writes the inverse of the end copy's word at `off` over that word of the
  * header, and with `both` over the end copy's too, from a mapping of an
- * attach. The end copy's word is the one a header-only change left as it
- * was. It returns 0 unless each word reads back as written, since a write
- * that changed nothing would make the attach after it prove nothing. */
-static int corrupt_layout(const char *path, unsigned long off, int both)
+ * attach. What that attach said is in `said`. The end copy's word is the
+ * one a header-only change left as it was. It returns 0 unless each word
+ * reads back as written, since a write that changed nothing would make the
+ * attach after it prove nothing. */
+static int corrupt_layout(const char *path, unsigned long off, int both, char *said, size_t size)
 {
 	unsigned long start = 0, end = 0;
 	tnl_ctx *ctx;
 	int ok;
 
-	if (api.attach(path, &ctx) != 0)
+	if (attach_said(path, &ctx, said, size) != 0)
 		return 0;
 	ok = mp_region_range(path, &start, &end) && off + 4 <= end - start &&
 	     end - start > END_COPY;
@@ -79,42 +126,11 @@ static int corrupt_layout(const char *path, unsigned long off, int both)
 	return ok;
 }
 
-/* The words of the warning the library gives when it attaches from the
- * end copy (crates/core/src/fixed.rs). */
-#define END_COPY_WARNING "uses the copy at the region's end"
-
-/* Attaches the region at `path`, and says in `warned` whether the library
- * warned on stderr that it took the end copy. What the library wrote is
- * passed on to stderr. */
-static int attach_watched(const char *path, tnl_ctx **ctx, int *warned)
-{
-	char text[4096];
-	int saved = dup(2), pipe_fds[2], status;
-	ssize_t len;
-
-	*warned = 0;
-	if (saved < 0 || pipe2(pipe_fds, O_CLOEXEC) != 0)
-		return -errno;
-	dup2(pipe_fds[1], 2);
-	close(pipe_fds[1]);
-	status = api.attach(path, ctx);
-	dup2(saved, 2);
-	close(saved);
-	len = read(pipe_fds[0], text, sizeof(text) - 1);
-	close(pipe_fds[0]);
-	if (len > 0) {
-		text[len] = 0;
-		*warned = strstr(text, END_COPY_WARNING) != NULL;
-		fputs(text, stderr);
-	}
-	return status;
-}
-
 int main(int argc, char **argv)
 {
 	tnl_config cfg = { .size = sizeof(cfg), .max_files = 1 << 12,
 			   .max_procs = 64 };
-	char path[128];
+	char path[128], said[4096];
 	tnl_ctx *ctx;
 	int status, warned;
 
@@ -131,13 +147,14 @@ int main(int argc, char **argv)
 		return mp_done("mp_layout");
 	}
 
-	/* The control is that a sound region attaches. */
-	status = api.attach(path, &ctx);
+	/* The control is that a sound region attaches, and says nothing. */
+	status = attach_said(path, &ctx, said, sizeof(said));
 	MP_OK(status == 0, "a sound region did not attach: %d", status);
 	if (status != 0) {
 		api.shutdown(path);
 		return mp_done("mp_layout");
 	}
+	MP_OK(said[0] == 0, "a sound region's attach said: %s", said);
 	api.detach(ctx);
 	printf("  control: a sound region attaches\n");
 
@@ -158,12 +175,13 @@ int main(int argc, char **argv)
 		snprintf(attempt_path, sizeof(attempt_path), "%s/region%lu", dir, off);
 		if (api.serve(attempt_path, &cfg) != 0)
 			continue;
-		if (!corrupt_layout(attempt_path, off, 0)) {
+		if (!corrupt_layout(attempt_path, off, 0, said, sizeof(said))) {
 			api.shutdown(attempt_path);
 			continue;
 		}
+		MP_OK(said[0] == 0, "+%lu: the attach of the sound region said: %s", off, said);
 		tried++;
-		status = attach_watched(attempt_path, &ctx, &warned);
+		status = attach_said(attempt_path, &ctx, said, sizeof(said));
 		MP_OK(status == 0,
 		      "+%lu in the header alone was refused (%d): the end copy was not used",
 		      off, status);
@@ -171,22 +189,30 @@ int main(int argc, char **argv)
 			api.shutdown(attempt_path);
 			continue;
 		}
-		MP_OK(warned, "+%lu in the header alone attached with no warning that the end "
-			      "copy was used", off);
+		warned = said_once(said, END_COPY_WARNING);
+		MP_OK(warned, "+%lu in the header alone attached without one warning that the "
+			      "end copy was used: %s", off, said);
 		kept += warned;
 		api.detach(ctx);
-		if (!corrupt_layout(attempt_path, off, 1)) {
+		if (!corrupt_layout(attempt_path, off, 1, said, sizeof(said))) {
 			MP_OK(0, "+%lu could not be rewritten in both copies", off);
 			api.shutdown(attempt_path);
 			continue;
 		}
-		status = api.attach(attempt_path, &ctx);
+		MP_OK(said_once(said, END_COPY_WARNING),
+		      "+%lu: the attach that rewrote the end copy gave not one warning that it "
+		      "used that copy: %s", off, said);
+		status = attach_said(attempt_path, &ctx, said, sizeof(said));
 		MP_OK(status == -EUCLEAN,
 		      "+%lu in both copies was not refused with -EUCLEAN: %d", off, status);
-		if (status == 0)
+		if (status == 0) {
 			api.detach(ctx);
-		else
+		} else {
 			refused++;
+			MP_OK(said_once(said, BOTH_COPIES_WARNING),
+			      "+%lu in both copies was refused without one warning that both "
+			      "fail: %s", off, said);
+		}
 		api.shutdown(attempt_path);
 	}
 	printf("  %d of %d words changed in the header alone attached from the end copy\n",

@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Runs the checks of CONTRIBUTING.md's "Before a commit" on hosted runners,
-# through scripts/check.sh. They run as a normal user. So the tests that
-# need root skip. The tests of the refusals run instead. vm.yml runs the
-# checks as root, on the kernel of a TrueNAS nightly. These run on
-# arm64 as well as on amd64, because x86 keeps stores in an order that
-# arm64 does not (AGENTS.md). On arm64 they build and run every target.
-# That covers the list's check that only compiles for arm64. The Miri lanes
-# take much longer. So they run each week and when started by hand. The
-# performance gate needs a quiet machine and a previous build. So it does
-# not run here.
+# through scripts/check.sh. The build runs as the runner's user. The tests
+# run as root, through scripts/root.sh, so that each has the privileges it
+# needs, and check.sh fails a check in which a test skipped. Two tests of
+# tnlockd check a refusal where they do not run as root, so they run as the
+# runner's user first. vm.yml runs the checks as root on the kernel of a
+# TrueNAS nightly. These run on arm64 as well as on amd64, because x86
+# keeps stores in an order that arm64 does not (AGENTS.md). On arm64 they
+# build and run every target but the tests of protection keys, which tnlock
+# has only on x86_64. That covers the list's check that only compiles for
+# arm64. The Miri lanes take much longer. So they run each week and when
+# started by hand. The performance gate needs a quiet machine and a
+# previous build. So it does not run here.
 name: ci
 
 on:
@@ -46,6 +49,7 @@ jobs:
     timeout-minutes: 90
     env:
       CHECK: .github/workflows/scripts/check.sh
+      ROOT: .github/workflows/scripts/root.sh
     steps:
       - uses: actions/checkout@v4
       # The arm64 image may come without rustup or a C compiler.
@@ -88,43 +92,48 @@ jobs:
         run: |
           "$CHECK" build
       # Each check below runs when the build passed, even if a check before
-      # it failed. So one failure hides no other.
+      # it failed. So one failure hides no other. The refusals run before the
+      # checks as root, whose builds leave files that only root may change.
+      - name: Refusals as the runner's user
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          "$CHECK" refusals
       - name: Rust tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" rust
+          "$ROOT" "$CHECK" rust
       - name: C conformance suite
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" conformance
+          "$ROOT" "$CHECK" conformance
       - name: Kills, threads and forks
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" stress
+          "$ROOT" "$CHECK" stress
       - name: Exports
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" exports
+          "$ROOT" "$CHECK" exports
       - name: Second ABI test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" abi
+          "$ROOT" "$CHECK" abi
       - name: Multi-process tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" mp
+          "$ROOT" "$CHECK" mp
       - name: Examples
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" examples
+          "$ROOT" "$CHECK" examples
       - name: tnlock-client
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" client
+          "$ROOT" "$CHECK" client
       - name: The suites fail on the null library
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          "$CHECK" null
+          "$ROOT" "$CHECK" null
 
   # The Miri lanes of CONTRIBUTING.md, except the one under Tree Borrows.
   # That one takes far longer than the others.

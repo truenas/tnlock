@@ -2,13 +2,14 @@
 /*
  * tnl_fork <lib.so> [opens] checks that a fork() does not wait while
  * another thread's last detach ends the process's owner with many opens,
- * since an SMB server may fork for each connection. The child must attach
+ * since a server may fork for each connection. The child must attach
  * and open while that end goes on. The test fails if the fork took a
  * quarter of the end's time or more, or if the child failed. With a
  * library whose daemon ends owners it skips, with exit status 77.
  * The fork falls well inside the end only if the end takes END_MIN_US or
  * more. A shorter end repeats the run with twice the opens, as long as
- * that stays within MAX_OPENS. Otherwise the test skips as well.
+ * that stays within MAX_OPENS. Past that the test fails, since it cannot
+ * tell whether the fork waited.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -160,9 +161,10 @@ int main(int argc, char **argv)
 		if (end_us >= END_MIN_US)
 			break;
 		if (opens > MAX_OPENS / 2) {
-			printf("tnl_fork: skipped, %d opens ended in under %d ms\n", opens,
-			       END_MIN_US / 1000);
-			return 77;
+			fprintf(stderr, "tnl_fork: %d opens ended in under %d ms, so the test "
+				"cannot tell whether the fork waited for the end\n", opens,
+				END_MIN_US / 1000);
+			return 1;
 		}
 		opens *= 2;
 		fprintf(stderr, "tnl_fork: the end took under %d ms, so the run repeats "

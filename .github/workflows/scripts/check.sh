@@ -1,22 +1,25 @@
 #!/bin/sh
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Runs one of the checks of CONTRIBUTING.md's "Before a commit". ci.yml runs
-# them on hosted runners as a normal user. vm.yml runs them as root, on the
-# kernel of a TrueNAS nightly.
-#   check.sh crates | lint | format | clippy | build | rust | conformance |
-#            stress | exports | abi | mp | examples | client | null
-# Exit status 77 means that a test skipped. A skip checked nothing. It is
-# not a failure either. So it passes here, with a warning on the run.
+# them on hosted runners, and vm.yml on the kernel of a TrueNAS nightly. Both
+# run the tests as root, so that each test has the privileges it needs. Only
+# the refusals run as a normal user.
+#   check.sh crates | lint | format | clippy | build | rust | refusals |
+#            conformance | stress | exports | abi | mp | examples | client |
+#            null
+# A skip checked nothing, so here it fails the check. A C suite that skipped
+# exits 77. TNL_TEST_SKIP_FAILS makes a Rust test fail where it would skip.
 set -u
 cd "$(dirname "$0")/../../.." || exit 2
+export TNL_TEST_SKIP_FAILS=1
 
-# Runs a suite and returns its status, with a skip as a warning.
+# Runs a suite and returns its status. A skip fails.
 suite() {
 	status=0
 	"$@" || status=$?
 	if [ "$status" -eq 77 ]; then
-		echo "::warning::$* skipped a test, so that test checked nothing"
-		return 0
+		echo "::error::$* skipped a test, which then checked nothing"
+		return 1
 	fi
 	return "$status"
 }
@@ -66,15 +69,38 @@ build)
 rust)
 	# tnlockd uses calls that came in kernels up to Linux 6.15, such as the
 	# mount events of fanotify. Its tests expect them. On an older kernel
-	# they run only in vm.yml.
+	# the other tests run, and the check fails.
 	if kernel_at_least 6.15; then
 		cargo +1.100.0 test --release --offline --no-fail-fast
 	else
-		echo "::warning::Linux $(uname -r) is older than 6.15, so the tests" \
-			"of tnl_tools do not run here"
+		echo "::error::Linux $(uname -r) is older than 6.15, so the tests" \
+			"of tnl_tools cannot run here"
 		cargo +1.100.0 test --release --offline --no-fail-fast --workspace \
 			--exclude tnl_tools
+		exit 1
 	fi
+	;;
+refusals)
+	# These two tests of tnlockd check what root may do when they run as
+	# root, and the refusal when they do not (crates/tools/README.md). The
+	# other checks run as root. So these run as a normal user here.
+	if [ "$(id -u)" -eq 0 ]; then
+		echo "::error::the refusals must run as a user that is not root"
+		exit 1
+	fi
+	status=0
+	out=$(cargo +1.100.0 test --release --offline --no-fail-fast -p tnl_tools \
+		--test memfd --test memfd_daemon -- --exact \
+		a_region_others_hold_or_map_is_found_and_taken \
+		a_restart_without_the_store_takes_the_region_from_a_peer 2>&1) || status=$?
+	printf '%s\n' "$out"
+	# A name that matched no test would run nothing and pass. So each of
+	# the two binaries must have run one.
+	if [ "$(printf '%s\n' "$out" | grep -c '^test result: ok\. 1 passed;')" -ne 2 ]; then
+		echo "::error::the refusals did not run one test in each binary"
+		status=1
+	fi
+	exit "$status"
 	;;
 conformance)
 	suite tests/c/conform_all.sh out/libtnl_direct.so
@@ -111,7 +137,8 @@ null)
 	;;
 *)
 	echo "usage: check.sh crates | lint | format | clippy | build | rust |" \
-		"conformance | stress | exports | abi | mp | examples | client | null" >&2
+		"refusals | conformance | stress | exports | abi | mp | examples |" \
+		"client | null" >&2
 	exit 2
 	;;
 esac

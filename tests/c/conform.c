@@ -560,7 +560,11 @@ static const struct test tests[] = {
 	TEST(proc_list, 0),
 	TEST(serve, 0),
 	TEST(protect_config, 0),
+	/* tnlock protects regions only on x86_64 (crates/core/src/protect.rs).
+	 * On another CPU protect_config checks that a region has no key. */
+#if defined(__x86_64__)
 	TEST(protect_keys, 0),
+#endif
 };
 
 int main(int argc, char **argv)

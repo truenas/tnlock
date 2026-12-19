@@ -110,8 +110,11 @@ slot's generation, state and `aux` without any lock.
   of a privilege or a CPU feature. `tests/c/conform_all.sh`,
   `examples/run.sh` and `tests/mp/run.sh` exit 77 then, and say what
   skipped and why. A skip checked nothing, so it is not a pass, and it
-  is not a failure either. On a machine without protection keys,
-  `conform_all.sh` exits 77 for `protect_keys`.
+  is not a failure either. On an x86_64 machine without protection
+  keys, `conform_all.sh` exits 77 for `protect_keys`. The checks on
+  GitHub run the tests as root and fail on any skip
+  (`.github/workflows/scripts/check.sh`). The Rust tests fail instead
+  of skipping while `TNL_TEST_SKIP_FAILS` is set.
 - `out/tnl_storm out/libtnl_direct.so 20` and `out/tnl_threads
   out/libtnl_direct.so 20` report 0 problems, and `out/tnl_fork
   out/libtnl_direct.so` passes. `tnl_fork` checks that a fork does
@@ -124,8 +127,10 @@ slot's generation, state and `aux` without any lock.
   protected. An entry point without a window shows there, and the
   conformance test `protect_keys` and the tests of
   `crates/core/tests/protect.rs` that need keys run there instead of
-  saying they skipped. Run the suites on such a machine for changes to
-  an entry point or to how the region is mapped. A test must not change
+  saying they skipped. tnlock has protection keys only on x86_64, so
+  those tests are not built for arm64. Run the suites on such a
+  machine for changes to an entry point or to how the region is
+  mapped. A test must not change
   `/etc/tnlock.conf`, which every process on the host reads. To turn
   protection off, or to ask for it so that a process says when it
   cannot have it, make a file elsewhere, owned by root with mode 0644,

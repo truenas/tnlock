@@ -13,10 +13,13 @@ use tnl_core::{Engine, Platform};
 /// what eprintln! prints for a test that passes, but not a write to the
 /// stderr handle. The newline in front keeps the notice off a result line
 /// that libtest has begun, which may be another test's.
+/// With TNL_TEST_SKIP_FAILS set, as in the checks on GitHub, the skip fails the test.
 fn skipped(why: &str) {
     let thread = std::thread::current();
     let test = thread.name().filter(|name| *name != "main").unwrap_or("a test");
     let notice = format!("\nskipped: {}: {}\n", test, why);
+    let skips_fail = std::env::var_os("TNL_TEST_SKIP_FAILS").is_some();
+    assert!(!skips_fail, "{}, and TNL_TEST_SKIP_FAILS makes a skip fail", notice.trim());
     let _ = std::io::stderr().write_all(notice.as_bytes());
 }
 

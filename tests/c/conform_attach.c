@@ -234,6 +234,28 @@ static int raise_cap(int cap)
 	return syscall(SYS_capset, &header, data);
 }
 
+/* What a process says, once, when it cannot fetch another's doorbell
+ * (crates/core/src/bell.rs). */
+#define NO_RING_NOTICE "this process cannot fetch the doorbells of other processes"
+
+/* Reads the pipe at `fd` into `text` until its writers close it, as a
+ * string of at most size - 1 bytes. */
+static void read_pipe(int fd, char *text, size_t size)
+{
+	size_t len = 0;
+	ssize_t got;
+
+	while (len < size - 1) {
+		got = read(fd, text + len, size - 1 - len);
+		if (got < 0 && errno == EINTR)
+			continue;
+		if (got <= 0)
+			break;
+		len += (size_t)got;
+	}
+	text[len] = 0;
+}
+
 /* S9.1, S10.5: while its process's own ids reach the region, a call that
  * queues events makes the fd readable whatever its thread's effective ids
  * are, and leaves the thread's credentials as they were. A ring that
@@ -244,8 +266,10 @@ void t_bell_ids(void)
 	treq req4 = lreq(4, TNL_READ, SHARE_ALL, 4, TNL_CACHE_READ);
 	tnl_open_res res;
 	tnl_event events[16];
+	char said[4096];
+	const char *newline;
 	pid_t child;
-	int wait_status = -1;
+	int wait_status = -1, said_fds[2];
 
 	if (geteuid() != 0) {
 		skip("switching to an unprivileged user needs root");
@@ -290,21 +314,33 @@ void t_bell_ids(void)
 	       wait_status);
 	EQ(p_poll_fd(holder, 2000), 1);
 	EQ(p_events(holder, 0, events, 16, 0), 2);
-	/* A process none of whose ids reach the region cannot ring. */
+	/* A process none of whose ids reach the region cannot ring. It says so
+	 * once on its stderr, which comes here through a pipe to be checked. */
+	if (pipe2(said_fds, O_CLOEXEC) != 0) {
+		fails++;
+		fprintf(stderr, "  pipe: %s\n", strerror(errno));
+		return;
+	}
 	child = fork();
 	if (child == 0) {
 		treq req3 = lreq(3, TNL_READ, SHARE_ALL, 3, TNL_CACHE_READ);
 		tnl_open_res child_res;
 		tnl_ctx *ctx;
 
-		if (api.attach(cur_region(), &ctx) != 0 ||
+		if (dup2(said_fds[1], 2) != 2 || api.attach(cur_region(), &ctx) != 0 ||
 		    setresgid(65534, 65534, 65534) != 0 ||
 		    setresuid(65534, 65534, 65534) != 0)
 			_exit(1);
 		_exit(api_open(ctx, &req3, &child_res) == TNL_BREAK_PENDING ? 0 : 2);
 	}
+	close(said_fds[1]);
+	read_pipe(said_fds[0], said, sizeof(said));
+	close(said_fds[0]);
 	waitpid(child, &wait_status, 0);
 	EQ(wait_status, 0);
+	newline = strchr(said, '\n');
+	EXPECT(strstr(said, NO_RING_NOTICE) != NULL && newline != NULL && newline[1] == 0,
+	       "the process that cannot ring did not say so once: %s", said);
 	/* The next ring, by a process that can ring, still gets through. */
 	EQ(p_open(ringer, 0, &req4, &res), TNL_BREAK_PENDING);
 	EQ(p_poll_fd(holder, 2000), 1);
