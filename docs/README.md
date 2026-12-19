@@ -50,13 +50,13 @@ them out of the overcommit count. Each mapping costs 4 MiB or more of
 address space and up to three more system calls. A call costs nothing
 more.
 
-Write protection (S10.8) is on by default wherever the CPU and the
-kernel have protection keys, and `write_protect = no` in
-`/etc/tnlock.conf` turns it off. With it on, each mapping is also
-tagged with the process's protection key once it is mapped, locked, and
-built or checked (`protect.rs` `tag`). Then the rule for region code is
-that it runs only inside a window, and one missed window crashes a
-server on hardware with keys:
+Write protection (S10.8) is off by default. `write_protect = yes` in
+`/etc/tnlock.conf` turns it on wherever the CPU and the kernel have
+protection keys. With it on, each mapping is also tagged with the
+process's protection key once it is mapped, locked, and built or checked
+(`protect.rs` `tag`). The rule for region code is that it runs only
+inside a window. One missed window crashes a server that has protection
+on:
 
 - Every C entry point that touches the region opens a `Window`
   (`protect.rs`) before its first access. The window gives the thread

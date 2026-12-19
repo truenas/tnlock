@@ -20,8 +20,8 @@ const SUPPORTED: bool = cfg!(all(target_arch = "x86_64", not(miri)));
 /// handed to it, and either orders this store before its loads.
 static KEY: AtomicI32 = AtomicI32::new(-1);
 
-/// Set when the config asked for protection, rather than leaving it at the
-/// default. Only then does a region that cannot be tagged get a warning.
+/// Set when the config asked for protection. Only then does a region that
+/// cannot be tagged get a warning.
 static ASKED: AtomicBool = AtomicBool::new(false);
 
 /// Set once a region could not be tagged, so that the warning comes once.

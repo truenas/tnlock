@@ -29,8 +29,8 @@ A server attaches to the socket that tnlockd hands the region out on,
 `/run/tnlock/region` on TrueNAS. The examples take that path as their
 first argument, and a directory for their files as the second. A
 process reads `/etc/tnlock.conf` once, at its first attach. There
-`write_protect = no` in section `[tnlock]` turns the region's write
-protection off (SPEC S10.8).
+`write_protect = yes` in section `[tnlock]` turns on the region's write
+protection (SPEC S10.8).
 
 ## Build and run
 

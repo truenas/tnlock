@@ -7,9 +7,13 @@
 #   vm.sh provision       installs the tools and the kernel, then boots it
 #   vm.sh copy            copies the tracked files to /root/tnlock in it
 #   vm.sh run COMMAND...  runs a command in /root/tnlock as root
-#   vm.sh logs            prints the console and the kernel log
+#   vm.sh emulate         powers the machine off and boots it again on a CPU
+#                         that QEMU emulates, which has protection keys
+#   vm.sh logs            prints the consoles and the kernel log
 set -euo pipefail
 W=${RUNNER_TEMP:?}/vm
+# The console of the boot that this run of vm.sh waits for.
+CONSOLE=$W/console.log
 IMAGE=https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
 RELEASES=https://github.com/truenas/linux/releases/download
 PORT=2222
@@ -23,10 +27,11 @@ vm() {
 }
 
 # Waits until root can log in to the machine on Linux $1, or on any kernel
-# when $1 is empty.
+# when $1 is empty. It tries $2 times, or 150 times without $2, with 2
+# seconds between tries.
 await() {
 	local got
-	for _ in $(seq 150); do
+	for _ in $(seq "${2:-150}"); do
 		if got=$(vm uname -r 2>/dev/null) && { [ -z "$1" ] || [ "$got" = "$1" ]; }; then
 			echo "the machine runs Linux $got"
 			return 0
@@ -34,8 +39,26 @@ await() {
 		sleep 2
 	done
 	echo "::error::the machine did not come up${1:+ on Linux $1}"
-	sudo tail -n 100 "$W/console.log" || true
+	sudo tail -n 100 "$CONSOLE" || true
 	return 1
+}
+
+# Starts the machine from its disk, with its console in the file $1 of $W.
+# The other arguments choose QEMU's accelerator and CPU.
+start() {
+	local mib
+	CONSOLE=$W/$1
+	shift
+	# The build needs much memory. The runner keeps 3 GiB for itself.
+	mib=$(awk '/^MemTotal:/ { print int($2 / 1024) - 3072 }' /proc/meminfo)
+	[ "$mib" -le 12288 ] || mib=12288
+	# The machine boots from its disk. So its network card needs no boot ROM.
+	sudo qemu-system-x86_64 -machine q35 "$@" -smp "$(nproc)" -m "$mib" \
+		-drive "file=$W/disk.qcow2,if=virtio,format=qcow2,discard=unmap" \
+		-drive "file=$W/seed.img,if=virtio,format=raw" \
+		-netdev "user,id=net,hostfwd=tcp:127.0.0.1:$PORT-:22" \
+		-device virtio-net-pci,netdev=net,romfile= \
+		-display none -serial "file:$CONSOLE" -daemonize -pidfile "$W/qemu.pid"
 }
 
 fetch() {
@@ -77,7 +100,6 @@ fetch() {
 }
 
 boot() {
-	local mib
 	rm -f "$W/key" "$W/key.pub"
 	ssh-keygen -q -t ed25519 -N '' -f "$W/key"
 	# disable_root: false lets root log in with the key.
@@ -89,16 +111,7 @@ ssh_authorized_keys:
 EOF
 	cloud-localds "$W/seed.img" "$W/user-data"
 	qemu-img create -q -f qcow2 -F qcow2 -b "$W/debian.qcow2" "$W/disk.qcow2" 40G
-	# The build needs much memory. The runner keeps 3 GiB for itself.
-	mib=$(awk '/^MemTotal:/ { print int($2 / 1024) - 3072 }' /proc/meminfo)
-	[ "$mib" -le 12288 ] || mib=12288
-	# The machine boots from its disk. So its network card needs no boot ROM.
-	sudo qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp "$(nproc)" -m "$mib" \
-		-drive "file=$W/disk.qcow2,if=virtio,format=qcow2,discard=unmap" \
-		-drive "file=$W/seed.img,if=virtio,format=raw" \
-		-netdev "user,id=net,hostfwd=tcp:127.0.0.1:$PORT-:22" \
-		-device virtio-net-pci,netdev=net,romfile= \
-		-display none -serial "file:$W/console.log" -daemonize -pidfile "$W/qemu.pid"
+	start console.log -accel kvm -cpu host
 	await ""
 }
 
@@ -147,9 +160,42 @@ run() {
 		$(printf '%q ' "$@")"
 }
 
+# KVM gives the machine only what the runner's CPU has, which may be no
+# protection keys. QEMU's own emulation of the CPU has keys on any runner.
+# It runs the machine many times slower. So only the tests that need keys
+# run on it.
+emulate() {
+	local pid
+	pid=$(sudo cat "$W/qemu.pid")
+	vm systemctl poweroff || true
+	for _ in $(seq 60); do
+		sudo kill -0 "$pid" 2>/dev/null || break
+		sleep 2
+	done
+	if sudo kill -0 "$pid" 2>/dev/null; then
+		echo "stopping QEMU, since the machine did not power off in 2 minutes"
+		sudo kill "$pid"
+		while sudo kill -0 "$pid" 2>/dev/null; do
+			sleep 1
+		done
+	fi
+	# Each of the machine's CPUs runs on a thread of the runner's own. It
+	# boots many times slower. So it gets 15 minutes or more.
+	start console-emulated.log -accel tcg,thread=multi -cpu max
+	await "$(cat "$W/kernel/release")" 450
+	if ! vm grep -qw ospke /proc/cpuinfo; then
+		echo "::error::the emulated CPU has no protection keys"
+		return 1
+	fi
+}
+
 logs() {
-	echo "== the console"
-	sudo tail -n 200 "$W/console.log" || true
+	local console
+	for console in "$W"/console*.log; do
+		[ -e "$console" ] || continue
+		echo "== the console, ${console##*/}"
+		sudo tail -n 200 "$console" || true
+	done
 	echo "== the kernel log"
 	vm 'dmesg | tail -n 200' || true
 }
@@ -163,9 +209,11 @@ run)
 	shift
 	run "$@"
 	;;
+emulate) emulate ;;
 logs) logs ;;
 *)
-	echo "usage: vm.sh fetch TRAIN | boot | provision | copy | run COMMAND... | logs" >&2
+	echo "usage: vm.sh fetch TRAIN | boot | provision | copy | run COMMAND... |" \
+		"emulate | logs" >&2
 	exit 2
 	;;
 esac

@@ -121,22 +121,25 @@ slot's generation, state and `aux` without any lock.
   not wait for an owner's end in another thread.
 - `tests/lint.sh` passes, and so do the multi-process tests,
   `tests/mp/build.sh && tests/mp/run.sh` (`tests/mp/README.md`).
-- Write protection is on by default (SPEC S10.8). So on a machine with
-  protection keys (`grep -w pku /proc/cpuinfo`), the C suites,
-  `tests/mp/run.sh`, `examples/run.sh` and `tests/client.sh` run
-  protected. An entry point without a window shows there, and the
-  conformance test `protect_keys` and the tests of
-  `crates/core/tests/protect.rs` that need keys run there instead of
-  saying they skipped. tnlock has protection keys only on x86_64, so
-  those tests are not built for arm64. Run the suites on such a
-  machine for changes to an entry point or to how the region is
-  mapped. A test must not change
-  `/etc/tnlock.conf`, which every process on the host reads. To turn
-  protection off, or to ask for it so that a process says when it
-  cannot have it, make a file elsewhere, owned by root with mode 0644,
-  that holds `[tnlock]` and `write_protect = no` or `yes`. Then set
-  `TNL_TEST_CONFIG` to its path, and those suites read it through the
-  private `tnl_config_file()`.
+- Write protection is off by default (SPEC S10.8). The conformance test
+  `protect_keys` and the tests of the module `needs_keys` of
+  `crates/core/tests/protect.rs` turn it on. They need a machine with
+  protection keys (`grep -w pku /proc/cpuinfo`), and elsewhere they say
+  they skipped. tnlock has protection keys only on x86_64, so those
+  tests are not built for arm64. A hosted runner's CPU may have no keys.
+  So the checks on GitHub leave those tests out of the others, with
+  `--skip needs_keys::` and `TNL_CONFORM_OMIT=protect_keys`. They run
+  them in a virtual machine on a CPU that QEMU emulates. `tnl_conform`
+  leaves out the tests that `TNL_CONFORM_OMIT` names, separated by
+  spaces.
+- For a change to an entry point or to how the region is mapped, run
+  the C suites, `tests/mp/run.sh`, `examples/run.sh` and
+  `tests/client.sh` with protection on, on a machine with keys. An entry
+  point without a window shows there. A test must not change
+  `/etc/tnlock.conf`, which every process on the host reads. So make a
+  file elsewhere, owned by root with mode 0644, that holds `[tnlock]`
+  and `write_protect = yes`. Then set `TNL_TEST_CONFIG` to its path, and
+  those suites read it through the private `tnl_config_file()`.
 - `cargo +1.100.0 clippy --offline --all-targets -- -D warnings` exits
   0, so the workspace has no compiler or clippy warning.
   `tests/client.sh` checks the same for `crates/client` and

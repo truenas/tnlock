@@ -6,7 +6,8 @@
 # such as the mount events of fanotify. A hosted runner has the kernel that
 # GitHub chooses, which may lack them. ci.yml runs the same checks as root
 # on hosted runners, on arm64 too, and the refusals as a normal user. The
-# machine runs on amd64.
+# machine runs on amd64. The tests that need protection keys run last, on a
+# CPU that QEMU emulates.
 name: vm
 
 on:
@@ -112,6 +113,21 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           "$VM" run "$CHECK" null
+      # KVM gives the machine only what the runner's CPU has, which may be no
+      # protection keys. So the checks above leave out the tests that need
+      # them. The machine then boots again on a CPU that QEMU emulates, which
+      # has keys on any runner. Those tests run there.
+      - name: Boot on an emulated CPU
+        id: emulate
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          "$VM" emulate
+      - name: Tests of protection keys
+        if: ${{ !cancelled() && steps.emulate.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          "$VM" run "$CHECK" keys
       - name: Console and kernel log
         if: ${{ failure() }}
         run: |

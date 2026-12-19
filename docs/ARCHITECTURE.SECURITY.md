@@ -150,16 +150,16 @@ tests/c tests `unprivileged`, `bell_ids`, `protect_config`,
   overrun from a neighbouring mapping of a trusted process faults at the
   guard instead of changing the region. So does an overrun of tnlock's
   own off either end. A mapping whose guards cannot be reserved fails.
-- Write protection (S10.8). It is on by default wherever the CPU and
-  the kernel have protection keys. A process tags its mappings with a
-  key. Its threads may write the region only inside a tnlock call, and a
-  stray write from the server's own code faults before it lands.
-  `write_protect = no` in section `[tnlock]` of `/etc/tnlock.conf` turns
-  it off. The file must be root's own and writable by no one else, and
-  is reached with no link, so only root can turn protection off. A file
-  that fails these checks is ignored with a warning, and protection
-  stays on. `docs/README.md`, "The region's mapping", has the
-  mechanism.
+- Write protection (S10.8). It is off by default. `write_protect = yes`
+  in section `[tnlock]` of `/etc/tnlock.conf` turns it on wherever the
+  CPU and the kernel have protection keys. A process with it tags its
+  mappings with a key. Its threads may write the region only inside a
+  tnlock call, and a stray write from the server's own code faults
+  before it lands. The file must be root's own and writable by no one
+  else, and is reached with no link, so only root can turn protection
+  on. A file that fails these checks is ignored with a warning, and
+  protection stays off. `docs/README.md`, "The region's mapping", has
+  the mechanism.
 
 ## 3. Deployment
 
@@ -182,11 +182,11 @@ tests/c tests `unprivileged`, `bell_ids`, `protect_config`,
   inside its calls. Nor does it cover writes that the kernel or a device
   makes for a process.
 - A process without write protection can write the region anywhere at
-  any time. That is a process whose config turns it off, and tnlockd
-  and tnlockctl, which read no `write_protect`. So is a process on a CPU
-  or kernel without protection keys, and one on arm64, whose keys tnlock
-  does not use. Such a process says nothing of it unless its config asks
-  for protection with `write_protect = yes`.
+  any time. That is a process whose config does not turn it on, as by
+  default, and tnlockd and tnlockctl, which read no `write_protect`. So
+  is a process on a CPU or kernel without protection keys, and one on
+  arm64, whose keys tnlock does not use. Such a process says nothing of
+  it unless its config asks for protection with `write_protect = yes`.
 - Swap. The region is a tmpfs file or a memfd, so its pages could be
   swapped where swap is configured. Each attaching process locks the
   pages it touches (`mlock2(MLOCK_ONFAULT)` in `map_region_at` and

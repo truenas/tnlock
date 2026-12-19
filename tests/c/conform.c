@@ -567,10 +567,39 @@ static const struct test tests[] = {
 #endif
 };
 
+/* Whether a test has the name of `len` bytes at `name`. */
+static int is_test(const char *name, size_t len)
+{
+	for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
+		if (strlen(tests[i].name) == len && strncmp(name, tests[i].name, len) == 0)
+			return 1;
+	return 0;
+}
+
+/* Whether `name` is one of the words, separated by spaces, of `list`. */
+static int listed(const char *list, const char *name)
+{
+	size_t name_len = strlen(name);
+
+	for (list += strspn(list, " "); *list != 0; list += strspn(list, " ")) {
+		size_t len = strcspn(list, " ");
+
+		if (len == name_len && strncmp(list, name, len) == 0)
+			return 1;
+		list += len;
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	int passed = 0, failed = 0, skipped = 0;
 	size_t ntests = sizeof(tests) / sizeof(tests[0]);
+	/* TNL_CONFORM_OMIT names tests, separated by spaces, that the run
+	 * leaves out. A hosted runner's CPU may have no protection keys. So the
+	 * checks on GitHub leave out protect_keys and run it on a CPU that QEMU
+	 * emulates (.github/workflows/scripts/check.sh). */
+	const char *omit = getenv("TNL_CONFORM_OMIT");
 
 	if (argc < 2) {
 		fprintf(stderr, "usage: tnl_conform <lib.so> [test ...]\n");
@@ -580,16 +609,26 @@ int main(int argc, char **argv)
 	if (argc == 6 && strcmp(argv[2], "--protect") == 0)
 		return protect_child(argv);
 	lib_path = argv[1];
-	/* A misspelt test name would run nothing and pass. */
+	/* A misspelt test name would run nothing and pass, or leave out
+	 * nothing. */
 	for (int j = 2; j < argc; j++) {
-		size_t i = 0;
-
-		while (i < ntests && strcmp(argv[j], tests[i].name) != 0)
-			i++;
-		if (i == ntests) {
+		if (!is_test(argv[j], strlen(argv[j]))) {
 			fprintf(stderr, "tnl_conform: no test %s\n", argv[j]);
 			return 2;
 		}
+	}
+	if (omit == NULL)
+		omit = "";
+	for (const char *word = omit + strspn(omit, " "); *word != 0;
+	     word += strspn(word, " ")) {
+		size_t len = strcspn(word, " ");
+
+		if (!is_test(word, len)) {
+			fprintf(stderr, "tnl_conform: TNL_CONFORM_OMIT names no test %.*s\n",
+				(int)len, word);
+			return 2;
+		}
+		word += len;
 	}
 	signal(SIGPIPE, SIG_IGN);
 	region_dir = shmdir_make("/dev/shm/tnl-conform");
@@ -597,6 +636,8 @@ int main(int argc, char **argv)
 	info = api.info();
 	peer_shm_init();
 	printf("variant %s\n", api.name());
+	if (omit[strspn(omit, " ")] != 0)
+		printf("left out by TNL_CONFORM_OMIT: %s\n", omit);
 	for (size_t i = 0; i < ntests; i++) {
 		uint64_t started;
 		int run = (argc == 2);
@@ -604,7 +645,7 @@ int main(int argc, char **argv)
 		for (int j = 2; j < argc; j++)
 			if (strcmp(argv[j], tests[i].name) == 0)
 				run = 1;
-		if (!run)
+		if (!run || listed(omit, tests[i].name))
 			continue;
 		fails = 0;
 		skips = 0;

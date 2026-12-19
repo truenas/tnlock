@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! The library's config file (S10.8). A process reads it once, at its
-//! first attach, before it maps a region. Its one setting can turn off
-//! write protection of the region, which is on by default.
+//! first attach, before it maps a region. Its one setting can turn on
+//! write protection of the region, which is off by default.
 
 use super::settings::{setting, CONFIG_PATH};
 use std::ffi::{c_char, c_int, CStr, OsStr};
@@ -31,19 +31,15 @@ pub fn read_config() {
         return;
     }
     let path = TEST_PATH.lock().unwrap().take().unwrap_or_else(|| PathBuf::from(CONFIG_PATH));
-    let protect = setting(&path, WRITE_PROTECT);
-    if protect != Some(false) {
-        let asked = protect == Some(true);
-        // Where protection is only the default, a process that cannot have
-        // it says nothing, or every process without keys would warn.
-        if let Err(why) = tnl_core::protect::enable(asked) {
-            if asked {
-                sys::warn(format_args!(
-                    "tnlock: {} asks for write protection, but {}; the region is not protected",
-                    path.display(),
-                    why
-                ));
-            }
+    // Protection is off unless the file asks for it. A process that asks
+    // and cannot have it says why.
+    if setting(&path, WRITE_PROTECT) == Some(true) {
+        if let Err(why) = tnl_core::protect::enable(true) {
+            sys::warn(format_args!(
+                "tnlock: {} asks for write protection, but {}; the region is not protected",
+                path.display(),
+                why
+            ));
         }
     }
     READ.store(true, Release);

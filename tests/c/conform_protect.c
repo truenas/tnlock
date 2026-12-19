@@ -400,13 +400,12 @@ struct config_case {
 	int link;		/* reached through a symbolic link */
 	int fifo;		/* a FIFO in place of a file */
 	int needs_root;		/* only root can make the file root's own */
-	int off;		/* it turns protection off */
-	int asks;		/* it asks for protection in so many words */
+	int asks;		/* it turns protection on */
 	int ignored;		/* the library warns that it ignores it */
 };
 
-/* The ignored files say "no", so that a library that read them anyway
- * would turn protection off. */
+/* The ignored files say "yes", so that a library that read them anyway
+ * would turn protection on. */
 #define ASKS "[tnlock]\nwrite_protect = yes\n"
 #define OFF "[tnlock]\nwrite_protect = no\n"
 
@@ -414,22 +413,22 @@ static const struct config_case config_cases[] = {
 	{ .name = "missing" },
 	{ .name = "yes", .text = ASKS, .mode = 0644, .needs_root = 1,
 	  .asks = 1 },
-	{ .name = "no", .text = OFF, .mode = 0644, .needs_root = 1, .off = 1 },
-	{ .name = "no_setting", .text = "[tnlock]\nother = no\n",
+	{ .name = "no", .text = OFF, .mode = 0644, .needs_root = 1 },
+	{ .name = "no_setting", .text = "[tnlock]\nother = yes\n",
 	  .mode = 0644, .needs_root = 1 },
-	{ .name = "other_section", .text = "[other]\nwrite_protect = no\n",
+	{ .name = "other_section", .text = "[other]\nwrite_protect = yes\n",
 	  .mode = 0644, .needs_root = 1 },
-	{ .name = "malformed", .text = "[tnlock\nwrite_protect = no\n",
+	{ .name = "malformed", .text = "[tnlock\nwrite_protect = yes\n",
 	  .mode = 0644, .needs_root = 1, .ignored = 1 },
 	{ .name = "not_boolean", .text = "[tnlock]\nwrite_protect = maybe\n",
 	  .mode = 0644, .needs_root = 1, .ignored = 1 },
-	{ .name = "other_owner", .text = OFF, .mode = 0644, .other_owner = 1,
+	{ .name = "other_owner", .text = ASKS, .mode = 0644, .other_owner = 1,
 	  .ignored = 1 },
-	{ .name = "group_writes", .text = OFF, .mode = 0664, .needs_root = 1,
+	{ .name = "group_writes", .text = ASKS, .mode = 0664, .needs_root = 1,
 	  .ignored = 1 },
-	{ .name = "others_write", .text = OFF, .mode = 0646, .needs_root = 1,
+	{ .name = "others_write", .text = ASKS, .mode = 0646, .needs_root = 1,
 	  .ignored = 1 },
-	{ .name = "symlink", .text = OFF, .mode = 0644, .link = 1,
+	{ .name = "symlink", .text = ASKS, .mode = 0644, .link = 1,
 	  .ignored = 1 },
 	{ .name = "fifo", .mode = 0644, .fifo = 1, .ignored = 1 },
 };
@@ -445,14 +444,14 @@ static int warnings(const char *err)
 }
 
 /*
- * S10.8: protection is on unless the file turns it off. A missing file,
- * one without the setting, and one that is ignored leave it on. Where it
- * is on only by default, a process without protection keys says nothing.
- * Where the file asks for it in so many words, the process says why it
- * cannot be had. A file that is not root's own, that its group or others
- * may write, that is reached through a link, that is no regular file, that
- * does not parse, or whose write_protect is no boolean, is ignored with one
- * warning that names it. A FIFO does not hold up the attach.
+ * S10.8: protection is off unless the file turns it on. A missing file,
+ * one without the setting, one that says no, and one that is ignored leave
+ * it off. Where the file turns it on, a process without protection keys
+ * says why it cannot be had. A file that is not root's own, that its group
+ * or others may write, that is reached through a link, that is no regular
+ * file, that does not parse, or whose write_protect is no boolean, is
+ * ignored with one warning that names it. A FIFO does not hold up the
+ * attach.
  */
 void t_protect_config(void)
 {
@@ -512,11 +511,11 @@ void t_protect_config(void)
 		if (!keys)
 			EXPECT(child_key == -1, "%s: the region's key is %d",
 			       c->name, child_key);
-		else if (c->off)
-			EXPECT(child_key == 0, "%s: the region's key is %d",
+		else if (c->asks)
+			EXPECT(child_key > 0, "%s: the region's key is %d",
 			       c->name, child_key);
 		else
-			EXPECT(child_key > 0, "%s: the region's key is %d",
+			EXPECT(child_key == 0, "%s: the region's key is %d",
 			       c->name, child_key);
 	}
 	if (skipped_root)

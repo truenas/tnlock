@@ -9,9 +9,11 @@
 # keeps stores in an order that arm64 does not (AGENTS.md). On arm64 they
 # build and run every target but the tests of protection keys, which tnlock
 # has only on x86_64. That covers the list's check that only compiles for
-# arm64. The Miri lanes take much longer. So they run each week and when
-# started by hand. The performance gate needs a quiet machine and a
-# previous build. So it does not run here.
+# arm64. A hosted runner's CPU may have no protection keys. So on amd64 too
+# the checks leave out the tests that need them. vm.yml runs those on a CPU
+# that QEMU emulates. The Miri lanes take much longer. So they run each
+# week and when started by hand. The performance gate needs a quiet machine
+# and a previous build. So it does not run here.
 name: ci
 
 on:

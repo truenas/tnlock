@@ -51,16 +51,15 @@ past either end of the region faults.
   SIGSEGV or SIGBUS. If it survives, the guard is not there, and the
   test fails instead of passing.
 * **Subject**: a peer writes garbage over half the region while this
-  process runs opens, locks, I/O checks and file queries. Write
-  protection is on by default where the CPU has protection keys
-  (S10.8), so the peer first gives itself the right to write, as a bug
-  could (`mp_allow_writes`). `front` is the first half past the
-  header's first page. It holds the rest of the header (free lists,
-  high-water marks), the process slots, stripes, buckets, and the slot
-  tables up to most of the log blocks. `back` is the default. It holds
-  the other log blocks, the name slots, and the contexts with their
-  undo logs and slot caches, which `compute_layout` puts last. This
-  process counts the calls that succeed, and fails if none did.
+  process runs opens, locks, I/O checks and file queries. Where write
+  protection is on (S10.8), the peer first gives itself the right to
+  write, as a bug could (`mp_allow_writes`). `front` is the first half
+  past the header's first page. It holds the rest of the header (free
+  lists, high-water marks), the process slots, stripes, buckets, and the
+  slot tables up to most of the log blocks. `back` is the default. It
+  holds the other log blocks, the name slots, and the contexts with
+  their undo logs and slot caches, which `compute_layout` puts last.
+  This process counts the calls that succeed, and fails if none did.
 * **Detector**: a fault handler prints the address, with a backtrace.
   It says whether the address was past the end of the region, before
   its start, inside it, or wild. A wild address means a pointer was

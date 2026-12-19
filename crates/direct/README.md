@@ -7,9 +7,9 @@ The shipped library, `libtnlock.so.1`. It is the C ABI of
 `include/tnlock_private.h`, over the `tnl_core` engine. It exports 65
 functions and nothing else. A call runs in the caller's process, so
 there is no daemon and no IPC on the call path. Write protection of
-the region is on by default where the hardware has protection keys. A
-process reads `/etc/tnlock.conf` once, at its first attach, which can
-turn it off (SPEC S10.8).
+the region is off by default. A process reads `/etc/tnlock.conf` once,
+at its first attach, which can turn it on where the hardware has
+protection keys (SPEC S10.8).
 
 The SONAME comes from `#define TNL_ABI_VERSION` in `include/tnlock.h`,
 read by `build.rs`. `ABI.md` says what the version covers.

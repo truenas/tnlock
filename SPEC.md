@@ -2074,34 +2074,34 @@ the mapping fails with the `-errno` of the reservation, usually
 
 #### Write protection
 
-Write protection is on by default wherever the CPU and the kernel have
-protection keys. A process with it takes one key and tags each region
-that it maps with that key. A thread of the process may then write the
-region only during a tnlock call, and it may read the region at any
-time. A write from other code of the process, a listing's callback
-included, faults before it lands, with SIGSEGV and `si_code`
-`SEGV_PKUERR`. tnlock installs no signal handler, so the server's own
-handling of SIGSEGV decides what follows. Other processes repair after
-the death of such a process as after any other death (S1.6). A forked
-child keeps the key and its parent's rights. tnlock uses the keys of
-x86-64 only.
+Write protection is off by default. A process turns it on with its
+config file, wherever the CPU and the kernel have protection keys. A
+process with it takes one key and tags each region that it maps with
+that key. A thread of the process may then write the region only during
+a tnlock call, and it may read the region at any time. A write from
+other code of the process, a listing's callback included, faults before
+it lands, with SIGSEGV and `si_code` `SEGV_PKUERR`. tnlock installs no
+signal handler, so the server's own handling of SIGSEGV decides what
+follows. Other processes repair after the death of such a process as
+after any other death (S1.6). A forked child keeps the key and its
+parent's rights. tnlock uses the keys of x86-64 only.
 
 #### The config file
 
 The library reads `/etc/tnlock.conf` once per process, at its first
 `tnl_attach()`, before it maps the region. It reads the file as Python's
-`configparser` reads an INI file. `write_protect = no` in section
-`[tnlock]` turns write protection off, and `write_protect = yes` asks
-for it. The value is a `configparser` boolean. A missing file, section
-or option leaves the default, and nothing is said.
+`configparser` reads an INI file. `write_protect = yes` in section
+`[tnlock]` turns write protection on. `write_protect = no` leaves it
+off. The value is a `configparser` boolean. A missing file, section or
+option leaves protection off, and nothing is said.
 
 The file is ignored, with one warning on stderr that names it, in five
 cases. They are a link in its path, a file that is not a regular file
 owned by root, a file that its group or others may write, a file that
-cannot be read or parsed, and a `write_protect` that is no boolean. The
-default then stands. The owner and the mode that count are those of the
-descriptor that the library opened. tnlockd reads only `scrub` there
-(S11.7), once at its start, by the same rules. tnlockctl reads no
+cannot be read or parsed, and a `write_protect` that is no boolean.
+Protection then stays off. The owner and the mode that count are those
+of the descriptor that the library opened. tnlockd reads only `scrub`
+there (S11.7), once at its start, by the same rules. tnlockctl reads no
 config. Both run without write protection.
 
 #### Processes without protection
@@ -2109,9 +2109,7 @@ config. Both run without write protection.
 A process without protection runs as before. Where its config file says
 `write_protect = yes`, it says why on stderr, once. The reasons are a
 CPU or kernel without protection keys, no free key, a region that could
-not be tagged, and an architecture whose keys tnlock does not use. Where
-protection is on only by default, the process says nothing, so that a
-host without keys stays quiet.
+not be tagged, and an architecture whose keys tnlock does not use.
 
 ### S10.9 The fixed block
 

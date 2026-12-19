@@ -3,10 +3,12 @@
 # Runs one of the checks of CONTRIBUTING.md's "Before a commit". ci.yml runs
 # them on hosted runners, and vm.yml on the kernel of a TrueNAS nightly. Both
 # run the tests as root, so that each test has the privileges it needs. Only
-# the refusals run as a normal user.
+# the refusals run as a normal user. A hosted runner's CPU may have no
+# protection keys. So the other checks leave out the tests that need them.
+# The keys check runs those, in vm.yml on a CPU that QEMU emulates.
 #   check.sh crates | lint | format | clippy | build | rust | refusals |
-#            conformance | stress | exports | abi | mp | examples | client |
-#            null
+#            keys | conformance | stress | exports | abi | mp | examples |
+#            client | null
 # A skip checked nothing, so here it fails the check. A C suite that skipped
 # exits 77. TNL_TEST_SKIP_FAILS makes a Rust test fail where it would skip.
 set -u
@@ -44,6 +46,22 @@ kernel_at_least() {
 	[ "$(printf '%s\n' "$1" "$(uname -r)" | sort -V | head -n 1)" = "$1" ]
 }
 
+# Runs the tests of crates/core/tests/protect.rs, among them those of its
+# module needs_keys, which need protection keys. Without -p, cargo builds
+# them with the features of the whole workspace, as in the rust check. So
+# the build of one serves the other.
+keys_rust() {
+	cargo +1.100.0 test --release --offline --no-fail-fast --test protect "$@"
+}
+
+# Leaves the conformance test of protection keys out of the conformance
+# suite. It is built only for x86_64, where tnlock has keys.
+omit_keys() {
+	if [ "$(uname -m)" = x86_64 ]; then
+		export TNL_CONFORM_OMIT=protect_keys
+	fi
+}
+
 case ${1-} in
 crates)
 	for m in Cargo.toml crates/client/Cargo.toml examples/rust/Cargo.toml; do
@@ -63,20 +81,25 @@ clippy)
 	cargo +1.100.0 clippy --offline --all-targets -- -D warnings
 	;;
 build)
-	# An empty CPUS keeps build.sh from pinning the build to a CPU list.
-	CPUS='' ./build.sh && tests/mp/build.sh && tests/abi/build.sh
+	# An empty CPUS keeps build.sh from pinning the build to a CPU list. The
+	# keys check may run on a CPU that QEMU emulates, which would take long
+	# to build anything. So its Rust tests build here.
+	CPUS='' ./build.sh && tests/mp/build.sh && tests/abi/build.sh &&
+		keys_rust --no-run
 	;;
 rust)
 	# tnlockd uses calls that came in kernels up to Linux 6.15, such as the
 	# mount events of fanotify. Its tests expect them. On an older kernel
-	# the other tests run, and the check fails.
+	# the other tests run, and the check fails. The tests in the module
+	# needs_keys of crates/core/tests/protect.rs run in the keys check.
 	if kernel_at_least 6.15; then
-		cargo +1.100.0 test --release --offline --no-fail-fast
+		cargo +1.100.0 test --release --offline --no-fail-fast -- \
+			--skip needs_keys::
 	else
 		echo "::error::Linux $(uname -r) is older than 6.15, so the tests" \
 			"of tnl_tools cannot run here"
 		cargo +1.100.0 test --release --offline --no-fail-fast --workspace \
-			--exclude tnl_tools
+			--exclude tnl_tools -- --skip needs_keys::
 		exit 1
 	fi
 	;;
@@ -102,7 +125,21 @@ refusals)
 	fi
 	exit "$status"
 	;;
+keys)
+	# This check runs the tests that the other checks leave out because
+	# they need protection keys. They are those of protect.rs and the
+	# conformance tests of protection.
+	if ! grep -qw ospke /proc/cpuinfo; then
+		echo "::error::this CPU or its kernel has no protection keys"
+		exit 1
+	fi
+	rc=0
+	keys_rust || rc=1
+	suite out/tnl_conform out/libtnl_direct.so protect_config protect_keys || rc=1
+	exit $rc
+	;;
 conformance)
+	omit_keys
 	suite tests/c/conform_all.sh out/libtnl_direct.so
 	;;
 stress)
@@ -129,6 +166,7 @@ client)
 	tests/client.sh
 	;;
 null)
+	omit_keys
 	rc=0
 	fails tests/c/conform_all.sh out/libtnl_null.so || rc=1
 	fails examples/run.sh out/libtnl_null.so || rc=1
@@ -137,8 +175,8 @@ null)
 	;;
 *)
 	echo "usage: check.sh crates | lint | format | clippy | build | rust |" \
-		"refusals | conformance | stress | exports | abi | mp | examples |" \
-		"client | null" >&2
+		"refusals | keys | conformance | stress | exports | abi | mp |" \
+		"examples | client | null" >&2
 	exit 2
 	;;
 esac
