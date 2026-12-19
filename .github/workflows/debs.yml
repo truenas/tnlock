@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Builds the Debian packages of debian/ on Debian trixie, the release that
+# TrueNAS is built on. lintian checks them. Then they are installed and
+# used. A push to master publishes them as the assets of the prerelease
+# master-nightly. Each such push replaces the release and all its assets.
+# A consumer reads manifest.json first and checks each file against
+# SHA256SUMS:
+#   https://github.com/truenas/tnlock/releases/download/master-nightly/manifest.json
+# The packages do not wait for ci.yml or vm.yml. So a push whose tests fail
+# still replaces them.
+name: debs
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+# Runs of one ref wait for each other, so that no run stops while it
+# replaces the release. A pull request publishes nothing. So its newer run
+# cancels the older one.
+concurrency:
+  group: debs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Debian packages for amd64
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:trixie
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # git comes first, so that actions/checkout clones the repository. The
+      # build's own needs come from debian/control in the next step but one.
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates devscripts equivs \
+            git lintian
+      - uses: actions/checkout@v4
+      # mk-build-deps leaves a .changes and a .buildinfo where it runs. So it
+      # runs outside the tree.
+      - name: Build dependencies
+        run: |
+          cd /tmp
+          mk-build-deps --install --remove --tool 'apt-get -y --no-install-recommends' \
+            "$GITHUB_WORKSPACE/debian/control"
+      # The version of debian/changelog, with the date and the run's number
+      # after it. So each build is newer than the one before, and apt moves
+      # from one to the next. The distribution names the release.
+      - name: Version
+        run: |
+          version="$(dpkg-parsechangelog -S Version)+truenas.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
+          dch --newversion "$version" --distribution master-nightly --force-distribution \
+            --controlmaint "Nightly build of $GITHUB_REF_NAME at ${GITHUB_SHA::12}"
+          echo "version $version"
+      - name: Build
+        run: dpkg-buildpackage -us -uc -b
+      # dpkg-buildpackage writes the packages beside the tree, which
+      # upload-artifact cannot reach. lintian wants each file that the
+      # .changes lists beside it.
+      - name: Collect the packages
+        run: |
+          mkdir debs
+          mv ../*.deb ../*.changes ../*.buildinfo debs/
+          ls -l debs
+          for p in libtnlock1 libtnlock-dev truenas-tnlock libtnlock1-dbgsym \
+            truenas-tnlock-dbgsym; do
+            ls debs/"$p"_*_amd64.deb >/dev/null
+          done
+      # lintian reports master-nightly as an error, since it is not a suite
+      # of the Debian archive. These packages are never uploaded there.
+      - name: Lintian
+        run: |
+          lintian --fail-on error,warning --suppress-tags bad-distribution-in-changes-file \
+            debs/*.changes
+      # Both programs run. The C examples build against the headers of
+      # libtnlock-dev. A program that links libtnlock runs on the library of
+      # libtnlock1, and that library is the engine rather than the null one.
+      - name: Install and use the packages
+        run: |
+          apt-get install -y --no-install-recommends ./debs/libtnlock1_*.deb \
+            ./debs/libtnlock-dev_*.deb ./debs/truenas-tnlock_*.deb
+          tnlockd --help >/dev/null
+          tnlockctl --help >/dev/null
+          for c in examples/c/*.c; do
+            cc -O2 -g -Wall -Wextra -std=gnu11 -o "/tmp/$(basename "$c" .c)" "$c" -ltnlock
+          done
+          cat >/tmp/name.c <<'EOF'
+          #include <stdio.h>
+          #include <tnlock.h>
+
+          int main(void)
+          {
+              puts(tnl_name());
+              return 0;
+          }
+          EOF
+          cc -Wall -Wextra -o /tmp/name /tmp/name.c -ltnlock
+          name=$(/tmp/name)
+          echo "libtnlock.so.1 is $name"
+          [ "$name" = direct ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debs
+          path: debs
+
+  publish:
+    name: Publish as master-nightly
+    needs: build
+    if: ${{ github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: master-nightly
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: debs
+          path: debs
+      # debs lists the packages to install. dbgsym lists the packages with
+      # their debug symbols, which nothing needs to run.
+      - name: Checksums and manifest
+        run: |
+          mkdir release
+          cp debs/*.deb release/
+          cd release
+          sha256sum -- *.deb >SHA256SUMS
+          jq -n \
+            --arg branch "$GITHUB_REF_NAME" \
+            --arg commit "$GITHUB_SHA" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg run_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg version "$(dpkg-deb -f truenas-tnlock_*.deb Version)" \
+            --argjson debs "$(printf '%s\n' *.deb | grep -v -- -dbgsym_ | jq -R . | jq -s .)" \
+            --argjson dbgsym "$(printf '%s\n' *-dbgsym_*.deb | jq -R . | jq -s .)" \
+            '{branch: $branch, commit: $commit, date: $date, run_url: $run_url,
+              version: $version, debs: $debs, dbgsym: $dbgsym}' >manifest.json
+          cat manifest.json SHA256SUMS
+      # A run that ends after a newer push leaves the release to that push's
+      # run. The tag goes with the release, so that the new tag names this
+      # commit.
+      - name: Replace the release
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "$GITHUB_REF_NAME is at $tip now, so this run publishes nothing"
+            exit 0
+          fi
+          version=$(jq -r .version release/manifest.json)
+          cat >notes.md <<EOF
+          The Debian packages of $GITHUB_REF_NAME at $GITHUB_SHA, version $version.
+
+          Each push to $GITHUB_REF_NAME replaces this release and all its files.
+          manifest.json lists the packages, and SHA256SUMS holds their checksums.
+
+          Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          EOF
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" >/dev/null 2>&1 || true
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+            --title "tnlock Debian packages, nightly build of $GITHUB_REF_NAME" \
+            --notes-file notes.md release/*

@@ -30,7 +30,7 @@ rules, the C ABI, the tests and the design documents are all here.
 | `tests/abi/` | a second C ABI test, written with the engine |
 | `tests/mp/` | tests between processes: a peer that corrupts the region, and one that rewrites its layout (`tests/mp/README.md`) |
 | `bench/` | the benchmark harness and the gate scripts |
-| `.github/workflows/` | the checks that run on GitHub for each push and pull request, on amd64 and arm64 runners and as root in a virtual machine on the TrueNAS kernel |
+| `.github/workflows/` | the checks that run on GitHub for each push and pull request, on amd64 and arm64 runners and as root in a virtual machine on the TrueNAS kernel, and the build of the Debian packages |
 | `CONTRIBUTING.md` | the rules for changing this repository |
 
 ## Build
@@ -47,6 +47,10 @@ network. It fetches the Rust of `rust-toolchain.toml` with rustup into
 `debian/rustup`, and the crates that `Cargo.lock` pins into
 `debian/cargo`.
 `debian/rules clean` removes both.
+`.github/workflows/debs.yml` builds them on Debian trixie for each push and
+pull request. A push to master publishes them as the assets of the
+prerelease `master-nightly`, with `SHA256SUMS` and a `manifest.json` that
+lists them.
 
 ## Test
 
