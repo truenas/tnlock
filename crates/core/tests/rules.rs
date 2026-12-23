@@ -345,21 +345,23 @@ fn who_waits_for_a_break() {
         (who(engine), who(engine), who(engine), who(engine));
     // An overwrite breaks read and handle caching to none. The break
     // needs an ack, but the overwrite does not wait. Its own grant gets
-    // nothing while another key's grant breaks (S4.4).
+    // read caching, since a break of read and handle caching keeps no
+    // other key from it (S4.4).
     open(engine, &mut owner_a, &lreq(1, TNL_READ, SHARE_ALL, 1, CACHE_READ_HANDLE));
     let mut req = lreq(1, TNL_READ | TNL_WRITE, SHARE_ALL, 2, CACHE_READ);
     req.flags = OPEN_BREAK_READ;
     let (status, res_b) = open(engine, &mut owner_b, &req);
-    assert_eq!((status, res_b.granted, res_b.flags), (TNL_OK, 0, 0));
+    assert_eq!((status, res_b.granted, res_b.flags), (TNL_OK, CACHE_READ, 0));
     assert_eq!(breaks(engine, &owner_a), vec![(CACHE_READ_HANDLE, 0, EVF_ACK, 2)]);
     assert_eq!(grant(engine, 1, 1).map(|g| (g.0, g.1, g.2)), Some((CACHE_READ_HANDLE, 0, true)));
     // While read and handle caching breaks to read caching for a share
-    // conflict, a compatible open goes on.
+    // conflict, a compatible open goes on, and gets read and handle
+    // caching.
     open(engine, &mut owner_a, &lreq(2, TNL_READ, TNL_READ, 1, CACHE_READ_HANDLE));
     assert_eq!(open(engine, &mut owner_c, &oreq(2, TNL_WRITE, SHARE_ALL)).0, TNL_BREAK_PENDING);
     let (status, res_d) =
         open(engine, &mut owner_d, &lreq(2, TNL_READ, SHARE_ALL, 4, CACHE_READ_HANDLE));
-    assert_eq!((status, res_d.granted), (TNL_OK, 0));
+    assert_eq!((status, res_d.granted), (TNL_OK, CACHE_READ_HANDLE));
     // While read, write and handle caching breaks to read and handle
     // caching, any other open waits for write caching to break.
     open(engine, &mut owner_a, &lreq(3, TNL_READ | TNL_WRITE, SHARE_ALL, 1, CACHE_ALL));
@@ -386,7 +388,8 @@ fn who_waits_for_a_break() {
 
 /// S4.3, S4.5 (MS-FSA 2.1.4.12, 2.1.5.19): a second break during a break
 /// lowers its target without a new event. The ack of the first target then
-/// breaks again to the lower one.
+/// breaks again to the lower one, with the same epoch (MS-SMB2 3.3.4.7
+/// <249>).
 #[test]
 fn lowered_target_and_rebreak() {
     let region = env("lower");
@@ -405,7 +408,7 @@ fn lowered_target_and_rebreak() {
     assert_eq!(breaks(engine, &owner_a), vec![(CACHE_READ_HANDLE, CACHE_READ, EVF_ACK, 2)]);
     assert_eq!(ack(engine, &mut owner_a, 1, 1, CACHE_READ_HANDLE), TNL_INVALID);
     assert_eq!(ack(engine, &mut owner_a, 1, 1, CACHE_READ), TNL_OK);
-    assert_eq!(breaks(engine, &owner_a), vec![(CACHE_READ, 0, 0, 3)]);
+    assert_eq!(breaks(engine, &owner_a), vec![(CACHE_READ, 0, 0, 2)]);
     assert_eq!(grant(engine, 1, 1).map(|g| (g.0, g.2)), Some((0, false)));
     assert_eq!(ack(engine, &mut owner_a, 1, 1, 0), TNL_NOT_BREAKING);
     assert_eq!(retries(engine, &owner_c), vec![write_res.token]);
@@ -423,7 +426,7 @@ fn lowered_target_and_rebreak() {
     assert_eq!(grant(engine, 2, 1).map(|g| (g.0, g.1)), Some((CACHE_ALL, CACHE_READ)));
     assert_eq!(breaks(engine, &owner_a), vec![(CACHE_ALL, CACHE_READ_HANDLE, EVF_ACK, 2)]);
     assert_eq!(ack(engine, &mut owner_a, 2, 1, CACHE_READ_HANDLE), TNL_OK);
-    assert_eq!(breaks(engine, &owner_a), vec![(CACHE_READ_HANDLE, CACHE_READ, EVF_ACK, 3)]);
+    assert_eq!(breaks(engine, &owner_a), vec![(CACHE_READ_HANDLE, CACHE_READ, EVF_ACK, 2)]);
     assert_eq!(retries(engine, &owner_b), vec![res_b.token]);
     assert_eq!(ack(engine, &mut owner_a, 2, 1, CACHE_READ), TNL_OK);
     assert_eq!(retries(engine, &owner_c), vec![delete_res.token]);
@@ -555,7 +558,7 @@ fn acks() {
         assert_eq!(breaks(engine, &owner_a), vec![(CACHE_ALL, CACHE_READ_HANDLE, EVF_ACK, 2)]);
         assert_eq!(ack_at(&mut owner_a, CACHE_READ_HANDLE), TNL_OK);
         if stream != 0 {
-            assert_eq!(breaks(engine, &owner_a), vec![(CACHE_READ_HANDLE, CACHE_READ, EVF_ACK, 3)]);
+            assert_eq!(breaks(engine, &owner_a), vec![(CACHE_READ_HANDLE, CACHE_READ, EVF_ACK, 2)]);
             assert_eq!(ack_at(&mut owner_a, CACHE_READ), TNL_OK);
         } else {
             assert_eq!(info(engine, &mut owner_a, ino).unwrap().flags, FILE_DELETE_PENDING);
@@ -948,7 +951,7 @@ fn reconnect_during_a_break() {
     assert_eq!(breaks(engine, &owner_a4), vec![(CACHE_ALL, CACHE_READ_HANDLE, EVF_ACK, 2)]);
     assert_eq!(ack(engine, &mut owner_a4, 2, 1, CACHE_ALL), TNL_INVALID);
     assert_eq!(ack(engine, &mut owner_a4, 2, 1, CACHE_READ_HANDLE), TNL_OK);
-    assert_eq!(breaks(engine, &owner_a4), vec![(CACHE_READ_HANDLE, CACHE_READ, EVF_ACK, 3)]);
+    assert_eq!(breaks(engine, &owner_a4), vec![(CACHE_READ_HANDLE, CACHE_READ, EVF_ACK, 2)]);
     assert_eq!(ack(engine, &mut owner_a4, 2, 1, CACHE_READ), TNL_OK);
     // Without a break the reconnect has no flag.
     let mut owner_a5 = who(engine);

@@ -49,6 +49,7 @@ extern "C" {
     ) -> c_int;
     pub fn tnl_break(ctx: *mut RawCtx, handle: u64, what: u32, token: *mut u64) -> c_int;
     pub fn tnl_token_wait(ctx: *mut RawCtx, token: u64, wait_ms: *mut u32) -> c_int;
+    pub fn tnl_wait_cancel(ctx: *mut RawCtx, file: *const FileId) -> c_int;
     pub fn tnl_break_read(ctx: *mut RawCtx, handle: u64, token: *mut u64) -> c_int;
     pub fn tnl_break_end(ctx: *mut RawCtx, handle: u64) -> c_int;
     pub fn tnl_close_finish(ctx: *mut RawCtx, file: *const FileId, cookie: u64) -> c_int;

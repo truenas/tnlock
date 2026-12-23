@@ -125,7 +125,8 @@ void t_revoke_grants(void)
 }
 
 /* A break under way gets none as its target (S4.5), so the ack of the old
- * target brings a further break to none. */
+ * target brings a further break to read caching, and the ack of that a
+ * break to none. */
 void t_revoke_lower(void)
 {
 	struct peer *peer1 = start(), *peer2 = start();
@@ -147,10 +148,13 @@ void t_revoke_lower(void)
 	EQ(api.fsid_revoke(ctx, FSID_A, TNL_REVOKE_GRANTS, &revoke_res), TNL_OK);
 	EQ(revoke_res.grants, 1);
 	EQ(p_break_ack(peer1, &file_a1, &req_a1.client, &req_a1.lease, event.to), TNL_OK);
+	EXPECT(wait_event(peer1, TNL_EV_BREAK, &event, 2000) && event.to == TNL_CACHE_READ &&
+	       same_file(&event.file, &file_a1), "no break on to read caching");
+	EQ(event.flags & TNL_EVF_ACK, TNL_EVF_ACK);
+	EQ(p_break_ack(peer1, &file_a1, &req_a1.client, &req_a1.lease, TNL_CACHE_READ), TNL_OK);
 	EXPECT(wait_event(peer1, TNL_EV_BREAK, &event, 2000) && event.to == 0 &&
 	       same_file(&event.file, &file_a1), "no break on to none");
-	if (event.flags & TNL_EVF_ACK)
-		EQ(p_break_ack(peer1, &file_a1, &req_a1.client, &req_a1.lease, 0), TNL_OK);
+	EQ(event.flags & TNL_EVF_ACK, 0);
 	EQ(state(peer2, file_a1, 1), 0);
 	api.detach(ctx);
 }

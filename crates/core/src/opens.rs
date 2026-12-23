@@ -6,8 +6,8 @@ use crate::abi::*;
 use crate::engine::{valid_state, Caller, Engine, Scratch, Txn, RETRIES};
 use crate::files::{orphan_life, persists, share_conflict};
 use crate::grants::{
-    classify, handle_break_target, open_target, read_write_handle_lease, share_target, Brk,
-    ATTR_RIGHTS, STAT_OPLOCK,
+    classify, handle_break_target, open_target, read_write_handle_lease, share_target, wait_state,
+    Brk, ATTR_RIGHTS, STAT_OPLOCK,
 };
 use crate::holds::Hold;
 use crate::layout::*;
@@ -62,6 +62,12 @@ const KIND_SHIFT: u32 = OPEN_KIND_NFS4.trailing_zeros() - OPEN_STATE_NFS4.traili
 #[inline]
 fn req_kind_bits(args: &KindArgs) -> u8 {
     ((args.flags & (OPEN_KIND_NFS4 | OPEN_KIND_LOCAL)) >> KIND_SHIFT) as u8
+}
+
+/// The context of an SMB2 request, which takes a lease break of its client
+/// that no other context can (Engine::lost_break).
+fn requester(caller: &Caller, args: &KindArgs) -> Option<(u32, u32)> {
+    (req_kind_bits(args) == 0).then_some((caller.ctx, caller.ctx_gen))
 }
 
 /// The share-mode bits for read, write and delete access (S3.1).
@@ -386,19 +392,22 @@ impl<P: Platform> Engine<P> {
     }
 
     /// S3.4 step 3 (S6.3): purges the orphans whose share modes conflict with
-    /// the request, or whose grant it would break. A persistent orphan is
-    /// kept. If it holds another key's lease with read, write and handle
-    /// caching, the lease breaks and the request waits. Otherwise a request
-    /// that conflicts with it, or would break its grant, gets
-    /// TNL_UNAVAILABLE (MS-SMB2 <302>, RFC 8881 8.4.2.1), and so does any
-    /// SMB2 request when the orphan is an SMB2 open (MS-SMB2 3.3.5.9). A
+    /// the request, whose grant it would break to a state without handle
+    /// caching, or whose lease break no context could take (break_unsent). A
+    /// persistent orphan is kept. If it holds another key's lease with read,
+    /// write and handle caching, the lease breaks and the request waits.
+    /// Otherwise a request that conflicts with it, or would break its grant,
+    /// gets TNL_UNAVAILABLE (MS-SMB2 <302>, RFC 8881 8.4.2.1), and so does
+    /// any SMB2 request when the orphan is an SMB2 open (MS-SMB2 3.3.5.9). A
     /// request whose purges leave the file delete pending gets
     /// TNL_DELETE_PENDING first.
+    #[allow(clippy::too_many_arguments)]
     #[cold]
     #[inline(never)]
     fn open_purge(
         &self,
         txn: &mut Txn<'_, P>,
+        caller: &Caller,
         scratch: &mut Scratch,
         file: u32,
         req: &OpenReq,
@@ -457,9 +466,17 @@ impl<P: Platform> Engine<P> {
                 if !persist {
                     // MS-SMB2 3.3.4.7 closes a durable open with no
                     // connection only when the new lease state lacks handle
-                    // caching. A break that keeps it waits in step 5 for the
-                    // reconnect that acks it.
-                    if conflict || breaks && !keeps_handle {
+                    // caching. A break that keeps it comes in step 5, unless
+                    // no context can take it. Windows servers then close the
+                    // open (S6.3).
+                    if conflict
+                        || breaks && !keeps_handle
+                        || breaks
+                            && open_grant.is_some_and(|(grant, _)| {
+                                let ctx = requester(caller, args);
+                                self.break_unsent(txn.log(), file, grant, &req.client, ctx)
+                            })
+                    {
                         self.close_abandoned(txn, scratch, file, open);
                     } else {
                         unavailable |= waits_for_reconnect;
@@ -500,7 +517,9 @@ impl<P: Platform> Engine<P> {
                     )
                 {
                     if let Some((grant, grant_slot)) = self.open_grant(txn.log(), open_slot) {
-                        self.break_grant(txn, file, grant, share_target(grant_slot));
+                        if !self.break_grant(txn, file, grant, share_target(grant_slot)) {
+                            self.lost_break(txn, file, grant, &req.client, requester(caller, args));
+                        }
                     }
                 }
                 open = open_slot.next.load(Relaxed);
@@ -518,11 +537,13 @@ impl<P: Platform> Engine<P> {
     /// the OPEN from the other client may be granted". The request waits
     /// for those breaks, and its retry checks again. With none to wait for,
     /// it is a sharing violation.
+    #[allow(clippy::too_many_arguments)]
     #[cold]
     #[inline(never)]
     fn open_share(
         &self,
         txn: &mut Txn<'_, P>,
+        caller: &Caller,
         scratch: &mut Scratch,
         file: u32,
         req: &OpenReq,
@@ -555,7 +576,7 @@ impl<P: Platform> Engine<P> {
         if !any {
             return Step::Done(TNL_OK);
         }
-        let mut wait = match self.sharing_breaks(txn, scratch, file, req, args, access) {
+        let mut wait = match self.sharing_breaks(txn, caller, scratch, file, req, args, access) {
             Ok(wait) => wait,
             Err(step) => return step,
         };
@@ -597,11 +618,13 @@ impl<P: Platform> Engine<P> {
     /// its timeout, as MS-SMB2 3.3.4.7 takes no further action for it. Ok
     /// says whether the request waits for a break (S4.9). Err is the step's
     /// result.
+    #[allow(clippy::too_many_arguments)]
     #[cold]
     #[inline(never)]
     fn sharing_breaks(
         &self,
         txn: &mut Txn<'_, P>,
+        caller: &Caller,
         scratch: &mut Scratch,
         file: u32,
         req: &OpenReq,
@@ -630,6 +653,7 @@ impl<P: Platform> Engine<P> {
             args.flags & OPEN_RECALL != 0,
             true,
             true,
+            requester(caller, args),
             target_of,
         ) {
             Brk::Go => false,
@@ -666,7 +690,7 @@ impl<P: Platform> Engine<P> {
         if file == 0 {
             return Step::Done(TNL_SHARING_VIOLATION);
         }
-        match self.sharing_breaks(txn, scratch, file, req, args, access) {
+        match self.sharing_breaks(txn, caller, scratch, file, req, args, access) {
             Ok(true) => {
                 let token = self.add_waiter(txn, caller, file);
                 self.hold_wait(txn, caller, file, &Self::request_hold(req, args, access));
@@ -768,7 +792,7 @@ impl<P: Platform> Engine<P> {
             }
             // Step 3 deals with the orphans in the way.
             if self.file(file).orphan_count.load(Relaxed) > 0 {
-                match self.open_purge(&mut txn, scratch, file, req, args, access) {
+                match self.open_purge(&mut txn, caller, scratch, file, req, args, access) {
                     TNL_OK => {}
                     TNL_BREAK_PENDING => {
                         return self.pending(txn, caller, file, res, req, args, access)
@@ -781,7 +805,7 @@ impl<P: Platform> Engine<P> {
             }
             // Step 4 checks the share modes.
             if Self::may_conflict(self.file(file), access.access_bits, args.share) {
-                match self.open_share(&mut txn, scratch, file, req, args, access) {
+                match self.open_share(&mut txn, caller, scratch, file, req, args, access) {
                     Step::Done(TNL_OK) => {}
                     Step::Done(TNL_BREAK_PENDING) => {
                         return self.pending(txn, caller, file, res, req, args, access)
@@ -794,7 +818,8 @@ impl<P: Platform> Engine<P> {
             }
             // Steps 5 and 6 are skipped when no rule of S4.3 can apply. The
             // grant counts are read only when there are grants, since
-            // recall_count is on the slot's third cache line.
+            // recall_count is on the slot's third cache line. A break in
+            // progress may have begun with write caching (S4.9).
             let file_slot = self.file(file);
             let any = || {
                 if access.classes & STAT_OPLOCK != 0 && args.flags & OPEN_BREAK_READ == 0 {
@@ -803,11 +828,12 @@ impl<P: Platform> Engine<P> {
                 } else {
                     args.flags & (OPEN_BREAK_READ | OPEN_BREAK_HANDLE) != 0
                         || file_slot.write_grant_count.load(Relaxed) > 0
+                        || file_slot.breaking_count.load(Relaxed) > 0
                         || file_slot.recall_count.load(Relaxed) > 0
                 }
             };
             if file_slot.grant_count.load(Relaxed) > 0 && any() {
-                match self.open_breaks(&mut txn, scratch, file, req, args, access) {
+                match self.open_breaks(&mut txn, caller, scratch, file, req, args, access) {
                     Brk::Go => {}
                     Brk::Unavailable => {
                         txn.done();
@@ -823,6 +849,29 @@ impl<P: Platform> Engine<P> {
         }
         // Step 7 records the open.
         let fresh = file == 0;
+        // The grant that the key has. Nothing below adds or ends a grant
+        // before the open joins it. A LOCAL open joins none (S3.0).
+        let found = if fresh || args.lease.is_zero() || args.flags & OPEN_KIND_LOCAL != 0 {
+            0
+        } else {
+            self.find_grant(
+                txn.log(),
+                stripe,
+                file,
+                &req.client,
+                &args.lease,
+                args.flags & OPEN_RECALL != 0,
+            )
+        };
+        // A lease with the key of an oplock would join the oplock, and the
+        // two would never break each other (S4.1).
+        if found != 0
+            && args.flags & OPEN_OPLOCK == 0
+            && self.grant(found).flags.load(Relaxed) & GRANT_FLAG_OPLOCK != 0
+        {
+            txn.done();
+            return Step::Done(TNL_INVALID);
+        }
         if fresh {
             // S10.7 caps the number of a file's streams with state.
             if req.file.stream != 0
@@ -871,15 +920,7 @@ impl<P: Platform> Engine<P> {
                 // On a new file, only a directory limits the grant (S4.4).
                 (0, if args.flags & OPEN_DIR != 0 { args.want & !CACHE_WRITE } else { args.want })
             } else {
-                let grant = self.find_grant(
-                    txn.log(),
-                    stripe,
-                    file,
-                    &req.client,
-                    &args.lease,
-                    args.flags & OPEN_RECALL != 0,
-                );
-                (grant, self.grant_limit(txn.log(), file, grant, open, req, args, before))
+                (found, self.grant_limit(txn.log(), file, found, open, req, args, before))
             };
             // An oplock has handle caching only with write caching, as a
             // batch oplock does. Once the limits take write caching away, it
@@ -1103,10 +1144,12 @@ impl<P: Platform> Engine<P> {
     }
 
     /// Runs S3.4 steps 5 and 6 (S4.3, S4.9).
+    #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     fn open_breaks(
         &self,
         txn: &mut Txn<'_, P>,
+        caller: &Caller,
         scratch: &mut Scratch,
         file: u32,
         req: &OpenReq,
@@ -1146,6 +1189,7 @@ impl<P: Platform> Engine<P> {
             args.flags & OPEN_RECALL != 0,
             args.flags & OPEN_BREAK_HANDLE != 0,
             false,
+            requester(caller, args),
             target_of,
         )
     }
@@ -1215,12 +1259,14 @@ impl<P: Platform> Engine<P> {
             limit =
                 self.hold_limit(log, file, &req.client, &args.lease, recall, grant_flags, limit);
         }
-        // K gets nothing while another key breaks or holds write caching
-        // (MS-FSA 2.1.5.18.2).
-        if file_slot.breaking_count.load(Relaxed) != own_breaking
-            || file_slot.write_grant_count.load(Relaxed) != own_write
-        {
+        // K gets nothing while another key holds write caching, or is in a
+        // break that began with it, or is a recall grant in a break (MS-FSA
+        // 2.1.5.18.1, 2.1.5.18.2). Another lease's break from read and
+        // handle caching keeps nothing back (2.1.4.13).
+        if file_slot.write_grant_count.load(Relaxed) != own_write {
             limit = 0;
+        } else if file_slot.breaking_count.load(Relaxed) != own_breaking && limit != 0 {
+            limit = self.breaking_limit(log, file, grant, limit);
         }
         // An oplock without write caching is Level II (open_once), which
         // MS-FSA 2.1.5.18.2 grants beside no other key's handle caching. Nor
@@ -1235,6 +1281,31 @@ impl<P: Platform> Engine<P> {
         // deletes or denies reads (RFC 8881 10.4).
         if recall && limit != 0 && self.recall_kept_back(log, file, &req.client, &args.lease) {
             limit = 0;
+        }
+        limit
+    }
+
+    /// S4.4: what file `file`'s grants in a break, of other keys than
+    /// `grant`, leave of `limit`. A recall grant in a break leaves nothing,
+    /// and so does a break that began with write caching (MS-FSA 2.1.5.18.1,
+    /// 2.1.5.18.2). Context `log` counts a refusal.
+    #[cold]
+    #[inline(never)]
+    fn breaking_limit(&self, log: u32, file: u32, grant: u32, limit: u32) -> u32 {
+        let mut other = self.file(file).grants.load(Relaxed);
+        let mut steps = 0;
+        while self.step_ok(log, site::BREAKING_LIMIT, TABLE_GRANT, other, steps) {
+            steps += 1;
+            let grant_slot = self.grant(other);
+            let grant_flags = grant_slot.flags.load(Relaxed);
+            if other != grant
+                && grant_flags & GRANT_FLAG_BREAKING != 0
+                && (grant_flags & GRANT_FLAG_RECALL != 0
+                    || wait_state(grant_slot) & CACHE_WRITE != 0)
+            {
+                return 0;
+            }
+            other = grant_slot.next.load(Relaxed);
         }
         limit
     }
@@ -1670,7 +1741,7 @@ impl<P: Platform> Engine<P> {
         }
         // Step 3 deals with the orphans in the way.
         if self.file(file).orphan_count.load(Relaxed) > 0 {
-            match self.open_purge(&mut txn, scratch, file, &req, &args, access) {
+            match self.open_purge(&mut txn, caller, scratch, file, &req, &args, access) {
                 TNL_OK => {}
                 TNL_BREAK_PENDING => {
                     return self.pending(txn, caller, file, res, &req, &args, access)
@@ -1685,7 +1756,7 @@ impl<P: Platform> Engine<P> {
         // open counts. Its bits are in the file's counts, and its grant has
         // the requester's key, so it covers nothing.
         if Self::may_conflict(self.file(file), access.access_bits, args.share) {
-            match self.open_share(&mut txn, scratch, file, &req, &args, access) {
+            match self.open_share(&mut txn, caller, scratch, file, &req, &args, access) {
                 Step::Done(TNL_OK) => {}
                 Step::Done(TNL_BREAK_PENDING) => {
                     return self.pending(txn, caller, file, res, &req, &args, access)
@@ -1698,7 +1769,7 @@ impl<P: Platform> Engine<P> {
         }
         // Steps 5 and 6 break the grants of other keys.
         if self.file(file).grant_count.load(Relaxed) > 0 {
-            match self.open_breaks(&mut txn, scratch, file, &req, &args, access) {
+            match self.open_breaks(&mut txn, caller, scratch, file, &req, &args, access) {
                 Brk::Go => {}
                 Brk::Unavailable => {
                     txn.done();
@@ -1823,7 +1894,7 @@ impl<P: Platform> Engine<P> {
             }
             // Step 3 deals with the orphans in the way.
             if self.file(file).orphan_count.load(Relaxed) > 0 {
-                match self.open_purge(&mut txn, scratch, file, req, args, access) {
+                match self.open_purge(&mut txn, caller, scratch, file, req, args, access) {
                     TNL_OK => {}
                     TNL_BREAK_PENDING => {
                         return self.pending(txn, caller, file, res, req, args, access)
@@ -1836,7 +1907,7 @@ impl<P: Platform> Engine<P> {
             }
             // Step 4 checks the share modes.
             if Self::may_conflict(self.file(file), access.access_bits, args.share) {
-                match self.open_share(&mut txn, scratch, file, req, args, access) {
+                match self.open_share(&mut txn, caller, scratch, file, req, args, access) {
                     Step::Done(TNL_OK) => {}
                     Step::Done(TNL_BREAK_PENDING) => {
                         return self.pending(txn, caller, file, res, req, args, access)
@@ -1870,7 +1941,7 @@ impl<P: Platform> Engine<P> {
             }
             // Steps 5 and 6 break the grants of other keys.
             if self.file(file).grant_count.load(Relaxed) > 0 {
-                match self.open_breaks(&mut txn, scratch, file, req, args, access) {
+                match self.open_breaks(&mut txn, caller, scratch, file, req, args, access) {
                     Brk::Go => {}
                     Brk::Unavailable => {
                         txn.done();
@@ -2009,7 +2080,7 @@ impl<P: Platform> Engine<P> {
         handle: u64,
         out: &mut CloseRes,
     ) -> i32 {
-        self.close_with(caller, scratch, handle, false, out)
+        self.close_with(caller, scratch, handle, 0, out)
     }
 
     /// tnl_close_flags with TNL_CLOSE_NOT_EMPTY, after the server found the
@@ -2027,7 +2098,25 @@ impl<P: Platform> Engine<P> {
         handle: u64,
         out: &mut CloseRes,
     ) -> i32 {
-        self.close_with(caller, scratch, handle, true, out)
+        self.close_with(caller, scratch, handle, CLOSE_NOT_EMPTY, out)
+    }
+
+    /// tnl_close_flags with TNL_CLOSE_ORPHAN or TNL_CLOSE_ORPHAN_ANY, and
+    /// maybe TNL_CLOSE_NOT_EMPTY. The open's connection or session ended
+    /// while its process lives on. A durable open becomes an orphan as S6.2
+    /// says, with TNL_CLOSE_ORPHANED in `out`. Any other open closes as
+    /// close() or close_not_empty() does. The caller checked the flags.
+    #[cold]
+    #[inline(never)]
+    pub fn close_orphan(
+        &self,
+        caller: &Caller,
+        scratch: &mut Scratch,
+        handle: u64,
+        flags: u32,
+        out: &mut CloseRes,
+    ) -> i32 {
+        self.close_with(caller, scratch, handle, flags, out)
     }
 
     #[inline(always)]
@@ -2036,13 +2125,14 @@ impl<P: Platform> Engine<P> {
         caller: &Caller,
         scratch: &mut Scratch,
         handle: u64,
-        not_empty: bool,
+        flags: u32,
         out: &mut CloseRes,
     ) -> i32 {
         *out = CloseRes::default();
         let Some((mut txn, open, file)) = self.lock_open(caller, handle) else {
             return TNL_NOT_FOUND;
         };
+        let not_empty = flags & CLOSE_NOT_EMPTY != 0;
         if not_empty
             && (self.open_s(open).flags.load(Relaxed) as u32 & OPEN_DIR == 0
                 || self.file(file).flags.load(Relaxed) & FILE_STREAM != 0)
@@ -2051,6 +2141,15 @@ impl<P: Platform> Engine<P> {
             return TNL_INVALID;
         }
         self.prune(&mut txn, scratch, file);
+        if flags & (CLOSE_ORPHAN | CLOSE_ORPHAN_ANY) != 0 && self.close_orphans(&txn, open, flags) {
+            self.make_orphan(&mut txn, file, open, self.platform.now_ms(), false);
+            out.flags = CLOSE_ORPHANED;
+            let status = self.end_txn(txn, caller, scratch, TNL_OK);
+            if status != TNL_OK {
+                *out = CloseRes::default();
+            }
+            return status;
+        }
         let (delete_on_close, cookie) = {
             let open_slot = self.open_s(open);
             (
@@ -2079,6 +2178,19 @@ impl<P: Platform> Engine<P> {
             *out = CloseRes::default();
         }
         status
+    }
+
+    /// S6.2: does open `open` become an orphan at a close with `flags`? A
+    /// durable open does at a LOGOFF (TNL_CLOSE_ORPHAN_ANY; MS-SMB2 3.3.5.6),
+    /// and at a lost connection (TNL_CLOSE_ORPHAN) as at its owner's end
+    /// (3.3.7.1).
+    #[cold]
+    fn close_orphans(&self, txn: &Txn<'_, P>, open: u32, flags: u32) -> bool {
+        if flags & CLOSE_ORPHAN_ANY != 0 {
+            self.open_s(open).flags.load(Relaxed) as u32 & OPEN_DURABLE != 0
+        } else {
+            self.orphans(txn.log(), open)
+        }
     }
 
     /// S3.5: hands over the delete that is due at a close that leaves a
@@ -2226,6 +2338,21 @@ impl<P: Platform> Engine<P> {
         Err(-libc::EAGAIN)
     }
 
+    /// S6.4: does an SMB2 reconnect of orphan `open` fail with TNL_NOT_FOUND?
+    /// It does when the orphan is not persistent and its grant lacks handle
+    /// caching. MS-SMB2 3.3.5.9.7 fails it when "Open.Lease.LeaseState does
+    /// not contain SMB2_LEASE_HANDLE_CACHING", or with no lease and an oplock
+    /// other than batch, and 3.3.5.9.12 does the same. Context `log` counts a
+    /// refusal. `kind_bits` gives the reconnect's protocol.
+    fn reconnect_refused(&self, log: u32, open: u32, kind_bits: u8) -> bool {
+        let open_slot = self.open_s(open);
+        kind_bits == 0
+            && !persists(open_slot)
+            && !self
+                .open_grant(log, open_slot)
+                .is_some_and(|(_, grant_slot)| grant_slot.state.load(Relaxed) & CACHE_HANDLE != 0)
+    }
+
     /// tnl_reconnect (S6.4, MS-SMB2 3.3.5.9.7). With `new_owner_data`, the
     /// open keeps it in place of the orphan's owner data (S6.5), and `res`
     /// still gets the orphan's.
@@ -2254,6 +2381,11 @@ impl<P: Platform> Engine<P> {
                 Ok(locked) => locked,
                 Err(status) => return status,
             };
+        if self.reconnect_refused(txn.log(), open, bits) {
+            txn.done();
+            self.flush(caller, scratch);
+            return TNL_NOT_FOUND;
+        }
         let open_slot = self.open_s(open);
         let (blob_len, owner_len) = self.stored_lens(txn.log(), open_slot);
         if blob.is_some() && capacity < blob_len
@@ -2440,6 +2572,11 @@ impl<P: Platform> Engine<P> {
             Ok(locked) => locked,
             Err(status) => return status,
         };
+        if self.reconnect_refused(txn.log(), open, bits) {
+            txn.done();
+            self.flush(caller, scratch);
+            return TNL_NOT_FOUND;
+        }
         let open_slot = self.open_s(open);
         let (blob_len, owner_data_len) = self.stored_lens(txn.log(), open_slot);
         let status = if blob.as_ref().is_some_and(|out| out.len() < blob_len)

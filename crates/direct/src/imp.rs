@@ -1167,18 +1167,20 @@ pub unsafe extern "C" fn tnl_close_flags(
     unsafe { close_handle(ctx, handle, flags, res) }
 }
 
-/// tnl_close and tnl_close_flags. A close of a directory that is not empty
-/// is rare, so it is never posted to a combiner.
+/// tnl_close and tnl_close_flags. A close with flags is rare, since it is for
+/// a directory that is not empty or for an open whose connection ended. So it
+/// is never posted to a combiner.
 #[inline(always)]
 unsafe fn close_handle(ctx: *mut c_void, handle: u64, flags: u32, res: *mut CloseResC) -> c_int {
     let _window = Window::open();
     // No flags from an earlier call survive a failure (S1.4).
     unsafe { write_out(res, &CloseResC::default()) };
     let context = ctx!(ctx);
-    if flags & !CLOSE_NOT_EMPTY != 0 {
+    if flags & !(CLOSE_NOT_EMPTY | CLOSE_ORPHAN | CLOSE_ORPHAN_ANY) != 0
+        || flags & (CLOSE_ORPHAN | CLOSE_ORPHAN_ANY) == CLOSE_ORPHAN | CLOSE_ORPHAN_ANY
+    {
         return TNL_INVALID;
     }
-    let not_empty = flags != 0;
     let engine = eng(context);
     context.tick();
     let mut result = CloseRes::default();
@@ -1193,7 +1195,7 @@ unsafe fn close_handle(ctx: *mut c_void, handle: u64, flags: u32, res: *mut Clos
     // other contexts into a spare (mbox.rs). The path of a close that another
     // context served comes back in the mailbox, or when the mailbox cannot
     // hold it, from the file whose delete is this process's now (S3.5).
-    let stripe = if handle != 0 && !not_empty { combining_stripe(engine, handle) } else { None };
+    let stripe = if handle != 0 && flags == 0 { combining_stripe(engine, handle) } else { None };
     let status = match stripe {
         Some(stripe) => {
             let (mut served, mut posted) = (None, Vec::new());
@@ -1224,8 +1226,11 @@ unsafe fn close_handle(ctx: *mut c_void, handle: u64, flags: u32, res: *mut Clos
             }
             status
         }
-        None if not_empty => {
+        None if flags == CLOSE_NOT_EMPTY => {
             engine.close_not_empty(&context.caller, &mut context.scratch, handle, &mut result)
+        }
+        None if flags != 0 => {
+            engine.close_orphan(&context.caller, &mut context.scratch, handle, flags, &mut result)
         }
         None => engine.close(&context.caller, &mut context.scratch, handle, &mut result),
     };
@@ -1337,10 +1342,66 @@ pub unsafe extern "C" fn tnl_break(
     what: u32,
     token: *mut u64,
 ) -> c_int {
+    if what & BREAK_NO_HOLD != 0 {
+        // As tnl_io_check's, the fast path only reads the region, so it
+        // opens no window (S10.8).
+        if tnl_core::protect::taken().is_some() {
+            return break_readable(ctx, handle, what, token);
+        }
+        return unsafe { break_fast(ctx, handle, what, token) };
+    }
+    unsafe { break_locked(ctx, handle, what, token, true) }
+}
+
+#[inline(never)]
+unsafe extern "C" fn break_readable(
+    ctx: *mut c_void,
+    handle: u64,
+    what: u32,
+    token: *mut u64,
+) -> c_int {
+    tnl_core::protect::allow_reads();
+    unsafe { break_fast(ctx, handle, what, token) }
+}
+
+/// The fast path of a break without a hold, on a quiet file (S4.7,
+/// `Engine::break_fast`). As tnl_io_check's, one call in IO_SWEEP_EVERY
+/// takes the locked path, which sweeps.
+#[inline(always)]
+unsafe fn break_fast(ctx: *mut c_void, handle: u64, what: u32, token: *mut u64) -> c_int {
+    if !ctx.is_null() {
+        let context = unsafe { &mut *(ctx as *mut Ctx) };
+        context.calls = context.calls.wrapping_add(1);
+        if context.fork_gen == FORK_GEN.load(Relaxed)
+            && !context.calls.is_multiple_of(IO_SWEEP_EVERY)
+            && tnl_core::grants::break_valid(what & !BREAK_NO_HOLD)
+            && eng(context).break_fast(&context.caller, handle)
+        {
+            unsafe { write_out(token, &0u64) };
+            return TNL_OK;
+        }
+    }
+    unsafe { break_locked(ctx, handle, what, token, false) }
+}
+
+/// tnl_break under the file's lock. `tick` is false after the fast path,
+/// which counted the call, and then it sweeps as tnl_io_check's slow path
+/// does.
+unsafe fn break_locked(
+    ctx: *mut c_void,
+    handle: u64,
+    what: u32,
+    token: *mut u64,
+    tick: bool,
+) -> c_int {
     let _window = Window::open();
     let context = ctx!(ctx);
     let engine = eng(context);
-    context.tick();
+    if tick {
+        context.tick();
+    } else if context.calls.is_multiple_of(IO_SWEEP_EVERY) {
+        engine.maybe_sweep(&context.caller);
+    }
     let mut wait_token = 0u64;
     let status = engine.brk(
         &context.caller,
@@ -1526,6 +1587,16 @@ pub unsafe extern "C" fn tnl_token_wait(ctx: *mut c_void, token: u64, ms: *mut u
     let engine = eng(context);
     context.tick();
     unsafe { engine.token_wait(&context.caller, token, &mut *ms) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tnl_wait_cancel(ctx: *mut c_void, file: *const FileId) -> c_int {
+    let _window = Window::open();
+    let context = ctx!(ctx);
+    let file = file_id!(file);
+    let engine = eng(context);
+    context.tick();
+    engine.wait_cancel(&context.caller, &mut context.scratch, file)
 }
 
 #[no_mangle]

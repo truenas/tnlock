@@ -14,6 +14,11 @@ and an HA failover.
 - An open with `TNL_OPEN_DURABLE` and a cookie becomes an orphan when
   its owner ends, if its grant holds handle caching and is not in a
   break, or if the open is persistent. Otherwise it closes (SPEC S6.2).
+  `tnl_close_flags()` makes one open an orphan while its process goes
+  on. With `TNL_CLOSE_ORPHAN` it applies the same test, for the loss of
+  the open's connection (MS-SMB2 3.3.7.1). With `TNL_CLOSE_ORPHAN_ANY`
+  any durable open becomes an orphan, for a LOGOFF (MS-SMB2 3.3.5.6).
+  Its `durable_ms` then counts from the call.
   MS-SMB2 3.3.7.1 keeps a durable open with a lease or a batch oplock
   only while its OplockState is Held. `tnl_orphan_expired()` makes a
   durable NFS4 open a courtesy orphan at once, whatever its grant
@@ -24,13 +29,21 @@ and an HA failover.
   an operation would break its grant to a state without handle caching,
   since it cannot ack. MS-SMB2 3.3.4.7 closes a durable open with no
   connection only then. A break that keeps handle caching keeps the
-  orphan, and waits for its reconnect as a persistent orphan's break
-  does. The orphan also goes when a timeout takes its handle caching,
-  or when `durable_ms` passes after its owner's end. A courtesy orphan
-  has a life of its own in place of that. `tnl_purge_orphan()`,
-  `tnl_fsid_revoke()` and `tnl_grace_end()` purge one too (S11.5,
-  S11.6, S6.7). `tnl_reconnect(kind, client, cookie, new_owner_data)`
-  also ends it. The call gives the orphan to the caller with a new
+  orphan while a context can take the break. It goes to the context
+  whose call breaks the lease, when that call has the lease's client
+  key, as 3.3.4.7 sends it on a connection of the lease's ClientGuid.
+  The operation then waits for the ack, or for the reconnect. With no
+  such context, a persistent orphan's lease stays in its break, and
+  waits for its reconnect. Any other orphan of the lease is purged at
+  once, as Windows servers close such an open, and the operation goes
+  on (S6.3). The orphan also goes when a timeout takes its handle
+  caching, or when `durable_ms` passes after its owner's end or the
+  call that made it an orphan. A courtesy orphan has a life of its own
+  in place of that.
+  `tnl_purge_orphan()`, `tnl_fsid_revoke()` and `tnl_grace_end()`
+  purge one too (S11.5, S11.6, S6.7).
+  `tnl_reconnect(kind, client, cookie, new_owner_data)` also ends it.
+  The call gives the orphan to the caller with a new
   handle, its grant, its locks (same owner values), its blob and its
   owner data. New owner data, when the caller gives it, replaces the
   orphan's from then on. A break in progress comes back with the

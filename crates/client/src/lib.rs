@@ -28,19 +28,20 @@ pub use tnl_abi::{
     ACC_APPEND_DATA, ACC_DELETE, ACC_DELETE_CHILD, ACC_EXECUTE, ACC_READ_ATTRIBUTES,
     ACC_READ_CONTROL, ACC_READ_DATA, ACC_READ_EA, ACC_SYNCHRONIZE, ACC_SYSTEM_SECURITY, ACC_VALID,
     ACC_WRITE_ATTRIBUTES, ACC_WRITE_DAC, ACC_WRITE_DATA, ACC_WRITE_EA, ACC_WRITE_OWNER,
-    BELOW_BREAK, BELOW_HOLD, BLOB_MAX, BREAK_ATTR, BREAK_DATA, BREAK_NAME, BREAK_SECURITY,
-    CACHE_HANDLE, CACHE_READ, CACHE_WRITE, CLOSE_DELETE, CLOSE_DELETE_FILE, CLOSE_NOT_EMPTY,
-    DIR_ENTRY, DIR_NAMES, EVF_ACK, EVF_TIMEOUT, EV_BREAK, EV_DELETE, EV_PURGED, EV_RETRY,
-    FILE_DELETE_PENDING, GI_BREAKING, GI_DELEG, GI_OPLOCK, GI_ORPHAN, INFO_DAEMON, KIND_LOCAL,
-    KIND_NFS4, KIND_SMB2, LIST_GRANTS, LIST_LOCKS, LIST_OPENS, LK_ALLOC, LK_EXCL, LK_MINE, LK_WAIT,
-    LOCK_POSIX, LOCK_WINDOWS, NAME_CASELESS, NS_RESERVED, NS_SESSION, NS_SHARE, OI_BREAKING,
-    OI_MINE, OI_ORPHAN, OPEN_ALLOC, OPEN_CREATED, OPEN_DELETE_ON_CLOSE, OPEN_DIR, OPEN_DURABLE,
-    OPEN_IO, OPEN_PERSIST, OPEN_POSIX, OPEN_RES_BREAKING, OPEN_SUPERSEDE, OPEN_TRUNCATE,
-    OWNER_DATA_MAX, OWNER_TAG_MAX, PATH_MAX, PI_SELF, RECONNECT_BREAKING, REC_CREATE, REC_DURABLE,
-    REC_MAX, REC_OWNED, TAG_MAX, TNL_ACCESS_DENIED, TNL_BREAK_PENDING, TNL_BUSY, TNL_DELETE,
-    TNL_DELETE_PENDING, TNL_EXISTS, TNL_INVALID, TNL_LOCK_CONFLICT, TNL_MOVED, TNL_NOT_BREAKING,
-    TNL_NOT_FOUND, TNL_NOT_LOCKED, TNL_OK, TNL_RANGE, TNL_READ, TNL_RESOURCES,
-    TNL_SHARING_VIOLATION, TNL_TOO_BIG, TNL_UNAVAILABLE, TNL_WRITE,
+    BELOW_BREAK, BELOW_HOLD, BLOB_MAX, BREAK_ATTR, BREAK_DATA, BREAK_NAME, BREAK_NO_HOLD,
+    BREAK_SECURITY, CACHE_HANDLE, CACHE_READ, CACHE_WRITE, CLOSE_DELETE, CLOSE_DELETE_FILE,
+    CLOSE_NOT_EMPTY, CLOSE_ORPHAN, CLOSE_ORPHANED, CLOSE_ORPHAN_ANY, DIR_ENTRY, DIR_NAMES, EVF_ACK,
+    EVF_TIMEOUT, EV_BREAK, EV_DELETE, EV_PURGED, EV_RETRY, FILE_DELETE_PENDING, GI_BREAKING,
+    GI_DELEG, GI_OPLOCK, GI_ORPHAN, INFO_DAEMON, KIND_LOCAL, KIND_NFS4, KIND_SMB2, LIST_GRANTS,
+    LIST_LOCKS, LIST_OPENS, LK_ALLOC, LK_EXCL, LK_MINE, LK_WAIT, LOCK_POSIX, LOCK_WINDOWS,
+    NAME_CASELESS, NS_RESERVED, NS_SESSION, NS_SHARE, OI_BREAKING, OI_MINE, OI_ORPHAN, OPEN_ALLOC,
+    OPEN_CREATED, OPEN_DELETE_ON_CLOSE, OPEN_DIR, OPEN_DURABLE, OPEN_IO, OPEN_PERSIST, OPEN_POSIX,
+    OPEN_RES_BREAKING, OPEN_SUPERSEDE, OPEN_TRUNCATE, OWNER_DATA_MAX, OWNER_TAG_MAX, PATH_MAX,
+    PI_SELF, RECONNECT_BREAKING, REC_CREATE, REC_DURABLE, REC_MAX, REC_OWNED, TAG_MAX,
+    TNL_ACCESS_DENIED, TNL_BREAK_PENDING, TNL_BUSY, TNL_DELETE, TNL_DELETE_PENDING, TNL_EXISTS,
+    TNL_INVALID, TNL_LOCK_CONFLICT, TNL_MOVED, TNL_NOT_BREAKING, TNL_NOT_FOUND, TNL_NOT_LOCKED,
+    TNL_OK, TNL_RANGE, TNL_READ, TNL_RESOURCES, TNL_SHARING_VIOLATION, TNL_TOO_BIG,
+    TNL_UNAVAILABLE, TNL_WRITE,
 };
 
 use std::ffi::{c_int, c_void, CString};
@@ -349,6 +350,16 @@ pub struct Delete {
     pub path: Vec<u8>,
 }
 
+/// What [`Ctx::close_orphan`] did with an open (S6.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Closed {
+    /// The open became an orphan (`CLOSE_ORPHANED`), which a reconnect may
+    /// take back (S6.4).
+    Orphaned,
+    /// The open closed as at [`Ctx::close`], which may hand over a delete.
+    Closed(Option<Delete>),
+}
+
 /// The delete that a close's result hands over, if it hands one over.
 fn handed_over(res: &CloseResC) -> Option<Delete> {
     if res.flags & (CLOSE_DELETE | CLOSE_DELETE_FILE) == 0 {
@@ -509,11 +520,27 @@ impl Ctx {
 
     /// Closes `handle` as [`Ctx::close`] does, with `CLOSE_*` flags. With
     /// `CLOSE_NOT_EMPTY` the server found the directory that the handle
-    /// opened not empty, so its delete on close sets nothing (S3.5).
+    /// opened not empty, so its delete on close sets nothing (S3.5). The
+    /// orphan flags need [`Ctx::close_orphan`], whose result says whether
+    /// the open became an orphan.
     pub fn close_flags(&mut self, handle: u64, flags: u32) -> Result<Option<Delete>> {
         let mut res = CloseResC::default();
         check(unsafe { ffi::tnl_close_flags(self.as_mut_ptr(), handle, flags, &mut res) })?;
         Ok(handed_over(&res))
+    }
+
+    /// Ends `handle` while this process goes on. A durable open becomes an
+    /// orphan as at its owner's end with `CLOSE_ORPHAN`, for the loss of its
+    /// connection, and whatever its grant with `CLOSE_ORPHAN_ANY`, for a
+    /// LOGOFF. Any other open closes as at [`Ctx::close`] (S6.2). `flags`
+    /// may add `CLOSE_NOT_EMPTY`, which applies if the open closes.
+    pub fn close_orphan(&mut self, handle: u64, flags: u32) -> Result<Closed> {
+        let mut res = CloseResC::default();
+        check(unsafe { ffi::tnl_close_flags(self.as_mut_ptr(), handle, flags, &mut res) })?;
+        if res.flags & CLOSE_ORPHANED != 0 {
+            return Ok(Closed::Orphaned);
+        }
+        Ok(Closed::Closed(handed_over(&res)))
     }
 
     /// Finishes the delete of `file` that a close handed over, once the
@@ -648,6 +675,13 @@ impl Ctx {
         let mut wait_ms = 0;
         check(unsafe { ffi::tnl_token_wait(self.as_mut_ptr(), token, &mut wait_ms) })?;
         Ok(wait_ms)
+    }
+
+    /// Ends this context's waits on `file` for a request that will not be
+    /// retried, such as a cancelled one, and their hold (S4.9, S4.11). The
+    /// breaks go on.
+    pub fn wait_cancel(&mut self, file: &FileId) -> Result<()> {
+        check(unsafe { ffi::tnl_wait_cancel(self.as_mut_ptr(), file) })
     }
 
     /// Lets the recall of the delegation (`file`, `client`, `lease`) run until

@@ -482,6 +482,30 @@ impl<P: Platform> Engine<P> {
         }
     }
 
+    /// The fast path of `tnl_break` with BREAK_NO_HOLD (S4.7). True means
+    /// TNL_OK. It answers only for a quiet file (FileSlot::quiet), where the
+    /// break would change nothing. It checks the handle as `io_fast` does,
+    /// and refuses an I/O open (S3.7), which the locked path rejects.
+    #[inline(always)]
+    pub fn break_fast(&self, caller: &Caller, handle: u64) -> bool {
+        let open = handle as u32 & ((1 << HANDLE_OPEN_BITS) - 1);
+        let file = (handle >> (HANDLE_OPEN_BITS + HANDLE_GEN_BITS)) as u32;
+        let (open_slot, file_slot) =
+            (self.opens.wrapping_add(open as usize), self.files.wrapping_add(file as usize));
+        if open >= self.open_slots || file >= self.file_slots {
+            return false;
+        }
+        if unsafe { (*file_slot).quiet.load(Acquire) } == 0 {
+            return false;
+        }
+        unsafe {
+            crate::opens::in_use_agrees((*open_slot).header.gen_state().load(Acquire), handle)
+                && OpenSlot::owner_pair(open_slot).load(Relaxed) == caller.owner_pair()
+                && (*open_slot).file.load(Relaxed) == file
+                && (*open_slot).open_state.load(Relaxed) & OPEN_STATE_IO == 0
+        }
+    }
+
     /// Context slot `ctx` as a pointer, from which `ctx_log` and `mbox` reach
     /// the parts in `UnsafeCell`s without a reference.
     #[inline]
@@ -1908,6 +1932,12 @@ impl<'e, P: Platform> Txn<'e, P> {
     #[inline]
     pub fn nested(&self) -> bool {
         self.held
+    }
+
+    /// True once this transaction has logged a change.
+    #[inline]
+    pub fn logged(&self) -> bool {
+        self.active
     }
 
     /// Commits and unlocks. If a table was full, it rolls back, unlocks and

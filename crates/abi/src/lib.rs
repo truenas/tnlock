@@ -149,6 +149,8 @@ pub const BREAK_DATA: u32 = 1;
 pub const BREAK_NAME: u32 = 2;
 pub const BREAK_ATTR: u32 = 4;
 pub const BREAK_SECURITY: u32 = 8;
+/// A tnl_break() flag beside the BREAK_* kinds. With it the call holds nothing (S4.7).
+pub const BREAK_NO_HOLD: u32 = 0x100;
 
 pub const RECONNECT_BREAKING: u32 = 1;
 
@@ -161,6 +163,15 @@ pub const CLOSE_DELETE_FILE: u32 = 2;
 /// empty, so the close sets no delete pending (S3.5; MS-FSA 2.1.5.5 phase
 /// 1).
 pub const CLOSE_NOT_EMPTY: u32 = 4;
+/// A tnl_close_flags() flag: the open's connection is gone, and a durable
+/// open becomes an orphan as at its owner's end (S6.2; MS-SMB2 3.3.7.1).
+pub const CLOSE_ORPHAN: u32 = 8;
+/// A tnl_close_flags() flag: the open's session logged off, and a durable
+/// open becomes an orphan whatever its grant (S6.2; MS-SMB2 3.3.5.6).
+pub const CLOSE_ORPHAN_ANY: u32 = 0x10;
+/// A tnl_close_res flag: the open became an orphan and did not close
+/// (S6.2).
+pub const CLOSE_ORPHANED: u32 = 0x20;
 
 pub const LK_EXCL: u32 = 1;
 /// A lock slot's mark of a POSIX lock, which `LockReq::eflags` sets from

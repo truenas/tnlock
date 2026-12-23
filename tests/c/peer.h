@@ -130,11 +130,14 @@ struct api {
 			      const tnl_lock_req *, tnl_lock_req *);
 	int (*reconnect)(tnl_ctx *, uint32_t, const tnl_key *, uint64_t,
 			 const tnl_datum *, tnl_reconnect_res *);
-	/* orphan_get and token_wait are NULL when the library lacks them.
-	 * api_load() requires reconnect and the calls after these two. */
+	/* orphan_get, token_wait, wait_cancel and close_flags are NULL when
+	 * the library lacks them. api_load() requires reconnect and the
+	 * calls after these. */
 	int (*orphan_get)(tnl_ctx *, uint32_t, const tnl_key *, uint64_t,
 			  void *, uint32_t *, void *, uint32_t *);
 	int (*token_wait)(tnl_ctx *, uint64_t, uint32_t *);
+	int (*wait_cancel)(tnl_ctx *, const tnl_fileid *);
+	int (*close_flags)(tnl_ctx *, uint64_t, uint32_t, tnl_close_res *);
 	int (*lock)(tnl_ctx *, const tnl_lock_req *, uint64_t *,
 		    tnl_lock_req *);
 	int (*unlock)(tnl_ctx *, const tnl_lock_req *);

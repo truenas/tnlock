@@ -66,7 +66,8 @@ on:
 - A listing suspends its window around each callback, since a
   callback is server code. A call that the callback makes opens a
   window of its own.
-- `tnl_io_check`'s fast path and `tnl_moves` only read. They open no
+- The fast paths of `tnl_io_check` and of `tnl_break` with
+  `TNL_BREAK_NO_HOLD`, and `tnl_moves`, only read. They open no
   window, and only make sure that the thread may read, since a thread
   made before the key was taken, and a signal handler, start with no
   access.

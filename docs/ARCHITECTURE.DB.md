@@ -139,6 +139,7 @@ change that moves the logs or the cache within their pages.
 | grant_count, write_grant_count, recall_count, breaking_count | "does this open break anything" in O(1) |
 | lock_count | its locks, as its transactions see them |
 | header.aux (atomic) | the locks the I/O check sees, read without the lock by `tnl_io_check`. A new lock raises it at once. A lock that goes lowers it at its commit |
+| quiet (atomic) | 1 while no grant has caching and the file has no wait holds, read without the lock by `tnl_break` with `TNL_BREAK_NO_HOLD`. A grant that gets caching and a wait's hold set it to 0 at once. Only a locked break without a hold sets it to 1 |
 | deadline | the earliest break timeout, orphan or orphan grant expiry, or end of a hold |
 | new: seq | seqlock for reads without the lock (ARCHITECTURE.CONCURRENCY.md) |
 | lock_count (also) | while it is not 0, only a state with write caching is granted. With `TNL_OPEN_ALLOC`, only locks below the allocation size count (SPEC S4.4) |

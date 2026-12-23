@@ -714,6 +714,7 @@ static const struct {
 	{ "delete_pending", t_delete },
 	{ "delete_on_close", t_delete_on_close },
 	{ "close_not_empty", t_close_not_empty },
+	{ "close_orphan", t_close_orphan },
 	{ "orphan_reconnect", t_reconnect },
 	{ "orphan_purge", t_purge },
 	{ "orphan_expiry", t_expiry },

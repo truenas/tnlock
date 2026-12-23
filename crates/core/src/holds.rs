@@ -241,11 +241,12 @@ impl<P: Platform> Engine<P> {
 
     /// S4.11: a wait of context `caller` for a break on file `file` holds as
     /// its request breaks, until the context calls on the file again, or until
-    /// `break_timeout_ms` after the break ends. While the break runs, S4.4
-    /// grants other keys nothing anyway, so the hold's clock starts in
-    /// hold_start, when the waiters wake. One node per context and file keeps
-    /// the latest request's breaks. With no room for a node, nothing holds.
+    /// `break_timeout_ms` after the break ends. It holds with no clock while
+    /// the break runs, and its clock starts in hold_start, when the waiters
+    /// wake. One node per context and file keeps the latest request's
+    /// breaks. With no room for a node, nothing holds.
     pub fn hold_wait(&self, txn: &mut Txn<'_, P>, caller: &Caller, file: u32, hold: &Hold) {
+        self.unquiet(file);
         let until = 0;
         let file_slot = self.file(file);
         let mut node = file_slot.holds.load(Relaxed);
@@ -343,6 +344,51 @@ impl<P: Platform> Engine<P> {
             }
             node = next;
         }
+    }
+
+    /// tnl_wait_cancel (S4.9, S4.11): ends the waits of context `caller` on
+    /// file `file_id`, and their hold, for a request that is never retried.
+    /// MS-FSA 2.1.5.20 fails a cancelled operation with STATUS_CANCELED and
+    /// undoes none of its breaks, so the breaks go on.
+    pub fn wait_cancel(&self, caller: &Caller, scratch: &mut Scratch, file_id: &FileId) -> i32 {
+        let (bucket, stripe) = self.file_place(file_id);
+        let mut txn = self.begin(stripe, caller);
+        let file = self.find_file(txn.log(), bucket, file_id);
+        if file == 0 {
+            return self.end_txn(txn, caller, scratch, TNL_NOT_FOUND);
+        }
+        // A timeout that is due wakes the waiters first (S6.3).
+        self.prune(&mut txn, scratch, file);
+        let mine = |engine: &Self, node: u32| {
+            let waiter_slot = engine.waiter(node);
+            waiter_slot.ctx.load(Relaxed) == caller.ctx
+                && waiter_slot.ctx_gen.load(Relaxed) == caller.ctx_gen
+        };
+        let mut found = false;
+        let mut waiter = self.file(file).waiters.load(Relaxed);
+        let mut steps = 0;
+        while txn.step_ok(site::WAIT_CANCEL, TABLE_WAITER, waiter, steps) {
+            steps += 1;
+            let next = self.waiter(waiter).next.load(Relaxed);
+            if mine(self, waiter) {
+                self.unlink_waiter(&mut txn, file, waiter);
+                found = true;
+            }
+            waiter = next;
+        }
+        let mut node = self.file(file).holds.load(Relaxed);
+        let mut steps = 0;
+        while txn.step_ok(site::WAIT_CANCEL, TABLE_WAITER, node, steps) {
+            steps += 1;
+            let next = self.waiter(node).next.load(Relaxed);
+            if mine(self, node) {
+                self.unlink_hold(&mut txn, file, node);
+                found = true;
+            }
+            node = next;
+        }
+        self.maybe_drop_file(&mut txn, file);
+        self.end_txn(txn, caller, scratch, if found { TNL_OK } else { TNL_NOT_FOUND })
     }
 
     /// Ends the wait holds of file `file` whose time has passed, and gives the

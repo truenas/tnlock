@@ -65,6 +65,7 @@ struct OpenCounts {
 #[derive(Default)]
 struct GrantCounts {
     grants: u32,
+    caching: u32,
     write_grants: u32,
     recalls: u32,
     breaking: u32,
@@ -635,6 +636,7 @@ impl<P: Platform> Engine<P> {
             let (state, grant_flags) =
                 (grant_slot.state.load(Relaxed), grant_slot.flags.load(Relaxed));
             counts.grants += 1;
+            counts.caching += (state != 0) as u32;
             counts.write_grants += (state & CACHE_WRITE != 0) as u32;
             counts.recalls += (grant_flags & GRANT_FLAG_RECALL != 0) as u32;
             counts.breaking += (grant_flags & GRANT_FLAG_BREAKING != 0) as u32;
@@ -696,6 +698,18 @@ impl<P: Platform> Engine<P> {
                     .values(state as u64, (break_to as u64) << 32 | sent as u64),
                 );
             }
+            // A break keeps the state that it began from, which holds the
+            // state, since acks only lower it. Out of a break there is none
+            // (S4.9).
+            let began = (grant_flags & GRANT_FROM_MASK) >> GRANT_FROM_SHIFT;
+            if grant_flags & GRANT_FLAG_BREAKING != 0 && state & !began != 0
+                || grant_flags & GRANT_FLAG_BREAKING == 0 && began != 0
+            {
+                out.push(
+                    at(Check::Rule, "a break's first state that does not hold", TABLE_GRANT, grant)
+                        .values(state as u64, began as u64),
+                );
+            }
             let recall = grant_flags & GRANT_FLAG_RECALL != 0;
             let (client, lease) = (grant_slot.client.get(), grant_slot.lease.get());
             if self.grant_hashed(stripe, file, grant, &client, &lease, recall) == Some(false) {
@@ -723,6 +737,15 @@ impl<P: Platform> Engine<P> {
                     at(Check::Count, what, TABLE_FILE, file).values(expected as u64, found as u64),
                 );
             }
+        }
+        // A break without a hold skips the lock only on a file with neither
+        // (S4.7).
+        let holds = file_slot.holds.load(Relaxed);
+        if file_slot.quiet.load(Relaxed) != 0 && (counts.caching != 0 || holds != 0) {
+            out.push(
+                at(Check::Rule, "a quiet file with caching or a wait hold", TABLE_FILE, file)
+                    .values(counts.caching as u64, holds as u64),
+            );
         }
         tally.members = grants;
         Some(counts.spares)
