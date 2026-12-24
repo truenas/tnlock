@@ -281,12 +281,12 @@ pub extern "C" fn tnl_info() -> u32 {
 /// length is refused rather than read.
 const LONGEST_PATH: usize = u32::MAX as usize;
 
-/// The size of version 1's tnl_config. A `size` of 0 stands for it (ABI.md).
-const CONFIG_V1_SIZE: usize = 24;
+/// The bytes of a tnl_config that a `size` of 0 stands for (ABI.md).
+const CONFIG_SIZE_0: usize = 24;
 /// The most bytes a caller's tnl_config may say it has.
 const CFG_MAX: usize = 4096;
 
-/// Copies the caller's `size` bytes, where 0 means version 1's 24, so a
+/// Copies the caller's `size` bytes, where 0 means CONFIG_SIZE_0, so a
 /// shorter Config works. Bytes past the fields this build knows must be 0,
 /// or the call gives -E2BIG. `flags` and `pad` must be 0, or it gives
 /// -EINVAL. That way a library refuses a field or flag added after it
@@ -297,7 +297,7 @@ fn read_cfg(cfg: *const Config) -> Result<Config, c_int> {
         return Ok(config);
     }
     let size = match unsafe { (*cfg).size } as usize {
-        0 => CONFIG_V1_SIZE,
+        0 => CONFIG_SIZE_0,
         given => given,
     };
     if size > CFG_MAX {

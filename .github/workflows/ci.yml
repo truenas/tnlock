@@ -53,7 +53,10 @@ jobs:
       CHECK: .github/workflows/scripts/check.sh
       ROOT: .github/workflows/scripts/root.sh
     steps:
+      # The version check compares the headers with an earlier commit.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       # The arm64 image may come without rustup or a C compiler.
       - name: Toolchain
         run: |
@@ -80,6 +83,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           "$CHECK" lint
+      # A push to master compares with the commit that master had before. A
+      # pull request compares with the commit on master that it started from.
+      - name: Library version
+        if: ${{ !cancelled() }}
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          "$CHECK" version "$BEFORE"
       - name: Format
         if: ${{ !cancelled() && steps.crates.outcome == 'success' }}
         run: |

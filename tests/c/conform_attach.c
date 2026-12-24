@@ -58,7 +58,7 @@ static int serve_dead_owners(const char *path)
 }
 
 /*
- * S10.1, S10.7: a version 2 config sets a file's caps, and a request past
+ * S10.1, S10.7: a config of 36 bytes sets a file's caps, and a request past
  * one gets TNL_RESOURCES. A pad that is not 0 gives -EINVAL.
  */
 void t_caps(void)

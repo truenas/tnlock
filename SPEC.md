@@ -1942,11 +1942,11 @@ the call returns 0. The same layout means this format, and the same
 config once defaults are applied. Any other file there gives `-EEXIST`.
 
 The config's `size` says how many bytes of it the caller has. A `size`
-of 0 stands for version 1's 24 bytes. Version 2, of 36 bytes, adds the
-caps of S10.7. A `flags` bit or a `pad` that is not 0 gives `-EINVAL`. A
-`size` over 4096, or a set byte past the fields that the library knows,
-gives `-E2BIG`. So a field or flag that a later version adds is never
-dropped unseen.
+of 0 stands for the first 24 bytes, which end before the caps of S10.7.
+A `flags` bit or a `pad` that is not 0 gives `-EINVAL`. A `size` over
+4096, or a set byte past the fields that the library knows, gives
+`-E2BIG`. So a field or flag that a later version adds is never dropped
+unseen.
 
 Of concurrent calls, one creates the region. If the region's directory
 is missing, the call creates it with mode 0700 whatever the umask. It

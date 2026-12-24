@@ -52,9 +52,8 @@ extern "C" {
 #endif
 
 /**
- * The ABI this header describes. The library's SONAME is built from it.
- * Nothing is released yet, so it stays 1. Until it goes up, any field may
- * move and any constant may change (ABI.md).
+ * The ABI this header describes. The library's SONAME is built from it. A
+ * change that breaks a caller raises it (ABI.md).
  */
 #define TNL_ABI_VERSION 1
 
@@ -233,8 +232,8 @@ typedef struct tnl_ctx tnl_ctx;
  * that a later version adds, rather than dropping it unseen.
  */
 typedef struct tnl_config {
-	uint32_t size;			/**< sizeof(tnl_config), or 0 for the
-					     24 bytes of version 1 */
+	uint32_t size;			/**< sizeof(tnl_config), or 0 for its
+					     first 24 bytes */
 	uint32_t max_files;		/**< files with state, by default
 					     1 << 20 */
 	uint32_t max_procs;		/**< attached processes, by default

@@ -64,6 +64,7 @@ lists them.
 | `tests/c/conform_all.sh out/libtnl_null.so` | must fail: the tests still bite |
 | `tests/nm_check.sh out/libtnl_direct.so` | the library exports `tnl_*` only, and holds no change-hook code |
 | `tests/abi/build.sh && out/abi_test out/libtnl_direct.so` | the second ABI test |
+| `tests/abi/version.sh` | a change of the headers that breaks a caller raised the library's version (`ABI.md`) |
 | `tests/mp/build.sh && tests/mp/run.sh` | the region's guards and its fixed block, against a peer that writes into it |
 | `tests/lint.sh` | the rules of `CONTRIBUTING.md` that a script can check |
 | `examples/run.sh` | the examples, against a tnlockd of their own |

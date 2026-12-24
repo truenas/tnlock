@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # Checks R8.5 of docs/ARCHITECTURE.ENGINE.md. The library exports only
 # the tnl_* calls and holds no change-hook code, since the Native
-# platform's hook compiles away. Its exports are the names
-# debian/libtnlock1.symbols lists, no more and no fewer.
+# platform's hook compiles away. Its exports are the names that the
+# .symbols file of the Debian package lists, no more and no fewer. The
+# package is named for the library's version (ABI.md).
 # usage: tests/nm_check.sh [lib.so]
 lib=${1:-out/libtnl_direct.so}
-symbols=$(dirname "$0")/../debian/libtnlock1.symbols
+top=$(dirname "$0")/..
+version=$(sed -n 's/^#define TNL_ABI_VERSION //p' "$top/include/tnlock.h")
+symbols=$top/debian/libtnlock$version.symbols
 # Each check below looks for a name that should not be there, so a library
 # that nm cannot read, or one with no symbols, must fail here instead.
 if ! dynamic=$(nm -D --defined-only "$lib"); then

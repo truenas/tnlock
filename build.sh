@@ -39,10 +39,11 @@ pin $CC $CF -o out/tnl_endcost bench/tnl_endcost.c $T/peer.c -ldl \
 pin $CC $CF -o out/tnl_size bench/tnl_size.c $T/peer.c -ldl -lpthread
 pin $CC $CF -o out/tnl_revoke bench/tnl_revoke.c $T/peer.c -ldl -lpthread
 # The examples link libtnlock as a server does, by the names that
-# debian/rules installs. libtnlock.so is for the link, and libtnlock.so.1
-# is the SONAME.
-ln -sf libtnl_direct.so out/libtnlock.so.1
-ln -sf libtnlock.so.1 out/libtnlock.so
+# debian/rules installs. libtnlock.so is for the link, and the name with
+# the version is the SONAME.
+SONAME=libtnlock.so.$(sed -n 's/^#define TNL_ABI_VERSION //p' include/tnlock.h)
+ln -sf libtnl_direct.so "out/$SONAME"
+ln -sf "$SONAME" out/libtnlock.so
 for x in basic lease_break delete_on_close status; do
 	pin $CC $CF -o "out/example_$x" "examples/c/$x.c" -Lout -ltnlock
 done

@@ -71,8 +71,9 @@ jobs:
           mkdir debs
           mv ../*.deb ../*.changes ../*.buildinfo debs/
           ls -l debs
-          for p in libtnlock1 libtnlock-dev truenas-tnlock libtnlock1-dbgsym \
-            truenas-tnlock-dbgsym; do
+          version=$(sed -n 's/^#define TNL_ABI_VERSION //p' include/tnlock.h)
+          for p in "libtnlock$version" libtnlock-dev truenas-tnlock \
+            "libtnlock$version-dbgsym" truenas-tnlock-dbgsym; do
             ls debs/"$p"_*_amd64.deb >/dev/null
           done
       # lintian reports master-nightly as an error, since it is not a suite
@@ -83,10 +84,11 @@ jobs:
             debs/*.changes
       # Both programs run. The C examples build against the headers of
       # libtnlock-dev. A program that links libtnlock runs on the library of
-      # libtnlock1, and that library is the engine rather than the null one.
+      # the library package, which is the engine rather than the null one.
       - name: Install and use the packages
         run: |
-          apt-get install -y --no-install-recommends ./debs/libtnlock1_*.deb \
+          version=$(sed -n 's/^#define TNL_ABI_VERSION //p' include/tnlock.h)
+          apt-get install -y --no-install-recommends ./debs/"libtnlock$version"_*.deb \
             ./debs/libtnlock-dev_*.deb ./debs/truenas-tnlock_*.deb
           tnlockd --help >/dev/null
           tnlockctl --help >/dev/null
@@ -105,7 +107,7 @@ jobs:
           EOF
           cc -Wall -Wextra -o /tmp/name /tmp/name.c -ltnlock
           name=$(/tmp/name)
-          echo "libtnlock.so.1 is $name"
+          echo "libtnlock is $name"
           [ "$name" = direct ]
       - uses: actions/upload-artifact@v4
         with:

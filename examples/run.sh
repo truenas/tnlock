@@ -6,7 +6,7 @@
 # When none failed but one skipped, it exits 77, since a skip checked
 # nothing.
 #   run.sh [lib.so]
-# lib.so is the library the examples load as libtnlock.so.1, by default
+# lib.so is the library the examples load as libtnlock, by default
 # out/libtnl_direct.so. out/libtnl_null.so must fail.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -33,7 +33,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$D/lib" "$D/files"
-ln -s "$LIB" "$D/lib/libtnlock.so.1"
+version=$(sed -n 's/^#define TNL_ABI_VERSION //p' include/tnlock.h)
+ln -s "$LIB" "$D/lib/libtnlock.so.$version"
 
 # tnlockd keeps a memfd region and hands it out on the socket at
 # $D/region, as it does at /run/tnlock/region on TrueNAS. Its control
