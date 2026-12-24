@@ -8,6 +8,8 @@ use std::ops::ControlFlow;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 use tnlock_client::*;
 
 extern "C" {
@@ -349,6 +351,30 @@ fn each_delete_close_gets_its_own_files_path() {
     for worker in workers {
         worker.join().expect("a worker");
     }
+}
+
+/// S6.6: a server keeps the open of a client whose lease ran out for as long
+/// as it says, and hears when that open is gone.
+#[test]
+fn a_server_hears_when_an_open_it_kept_is_gone() {
+    let region = Region::new();
+    let mut ctx = region.attach();
+    let (client, file_id) = (key(4, 4), file(9));
+    let kind = Kind::Nfs4(Nfs4Open { share_access: NFS_READ, share_deny: NFS_DENY_NONE });
+    let mut req = Open { client, cookie: 6, ..Open::new(kind, file_id) };
+    req.flags = OPEN_DURABLE;
+    let kept = ctx.open(&req).expect("durable open");
+    ctx.orphan_expired(kept.handle, 100).expect("the open is kept");
+    // The open's own `durable_ms` is a minute.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let gone = loop {
+        if let Some(event) = events(&mut ctx).into_iter().find(|e| e.type_ == EV_PURGED) {
+            break event;
+        }
+        assert!(Instant::now() < deadline, "the open outlived its time");
+        sleep(Duration::from_millis(10));
+    };
+    assert_eq!((gone.file, gone.client, gone.token), (file_id, client, 6));
 }
 
 #[test]

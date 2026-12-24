@@ -2,7 +2,7 @@
 
 <!-- SPDX-License-Identifier: LGPL-3.0-or-later -->
 
-The shipped library, `libtnlock.so.1`. It is the C ABI of
+The shipped library, `libtnlock.so.2`. It is the C ABI of
 `include/tnlock.h`, `include/tnlock_iter.h` and the private
 `include/tnlock_private.h`, over the `tnl_core` engine. It exports 65
 functions and nothing else. A call runs in the caller's process, so

@@ -199,7 +199,7 @@ impl<P: Platform> Engine<P> {
                 break_to = grant_slot.break_to.load(Relaxed);
             }
         }
-        let durable_ms = crate::files::orphan_life(open_slot.durable_ms.load(Relaxed));
+        let durable_ms = crate::files::open_life(open_slot);
         let start = listing.bytes.len();
         let (mut path_len, tag_len) = self.names_read(caller.log, open, &mut listing.bytes);
         // S11.1: a cut path names no file, so the listing shows none.

@@ -11,6 +11,10 @@ include /usr/share/dpkg/buildflags.mk
 RUST_VERSION := $(shell sed -n 's/^channel = "\(.*\)"$$/\1/p' \
                   rust-toolchain.toml)
 
+# The library's version, which the name of its package ends in (ABI.md).
+ABI_VERSION := $(shell sed -n 's/^.define TNL_ABI_VERSION //p' \
+                 include/tnlock.h)
+
 # Inside the build tree, so the build writes nowhere else (Policy 4.9)
 # and `debian/rules clean` removes what it left. HOME too: sbuild points
 # it at a directory that does not exist.
@@ -30,7 +34,7 @@ export RUSTFLAGS = --remap-path-prefix=$(CURDIR)=. \
 	$(foreach f,$(LDFLAGS),-C link-arg=$(f))
 
 # A symbol the library gains or loses fails the build until
-# debian/libtnlock1.symbols records it.
+# debian/libtnlock$(ABI_VERSION).symbols records it.
 export DPKG_GENSYMBOLS_CHECK_LEVEL = 4
 
 R = $(CARGO_TARGET_DIR)/release
@@ -65,8 +69,8 @@ override_dh_auto_test:
 # cargo names the file after the crate; it goes in under its SONAME,
 # libtnlock.so.TNL_ABI_VERSION (crates/direct/build.rs).
 override_dh_auto_install:
-	install -D -m 0644 $(R)/libtnl_direct.so $(LIB)/libtnlock.so.1
-	ln -s libtnlock.so.1 $(LIB)/libtnlock.so
+	install -D -m 0644 $(R)/libtnl_direct.so $(LIB)/libtnlock.so.$(ABI_VERSION)
+	ln -s libtnlock.so.$(ABI_VERSION) $(LIB)/libtnlock.so
 	# Only the public headers. include/tnlock_private.h stays out of
 	# libtnlock-dev: it is for the tools and tests in this source.
 	install -D -m 0644 include/tnlock.h debian/tmp/usr/include/tnlock.h

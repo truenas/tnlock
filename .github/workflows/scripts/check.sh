@@ -6,9 +6,9 @@
 # the refusals run as a normal user. A hosted runner's CPU may have no
 # protection keys. So the other checks leave out the tests that need them.
 # The keys check runs those, in vm.yml on a CPU that QEMU emulates.
-#   check.sh crates | lint | format | clippy | build | rust | refusals |
-#            keys | conformance | stress | exports | abi | mp | examples |
-#            client | null
+#   check.sh crates | lint | version [commit] | format | clippy | build |
+#            rust | refusals | keys | conformance | stress | exports | abi |
+#            mp | examples | client | null
 # A skip checked nothing, so here it fails the check. A C suite that skipped
 # exits 77. TNL_TEST_SKIP_FAILS makes a Rust test fail where it would skip.
 set -u
@@ -70,6 +70,11 @@ crates)
 	;;
 lint)
 	tests/lint.sh
+	;;
+version)
+	# git needs the commit that the headers are compared with. An empty name
+	# stands for the one on master that the branch started from.
+	tests/abi/version_test.sh && tests/abi/version.sh ${2:+"$2"}
 	;;
 format)
 	# cargo fmt does not follow the include! in crates/direct/src/lib.rs. So
@@ -174,9 +179,9 @@ null)
 	exit $rc
 	;;
 *)
-	echo "usage: check.sh crates | lint | format | clippy | build | rust |" \
-		"refusals | keys | conformance | stress | exports | abi | mp |" \
-		"examples | client | null" >&2
+	echo "usage: check.sh crates | lint | version [commit] | format | clippy |" \
+		"build | rust | refusals | keys | conformance | stress | exports |" \
+		"abi | mp | examples | client | null" >&2
 	exit 2
 	;;
 esac

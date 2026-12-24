@@ -179,9 +179,9 @@ API int tnl_orphan_get(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
 	(void)owner_data; (void)owner_len;
 	return TNL_NOT_FOUND;
 }
-API int tnl_orphan_expired(tnl_ctx *ctx, uint64_t handle)
+API int tnl_orphan_expired(tnl_ctx *ctx, uint64_t handle, uint32_t life_ms)
 {
-	(void)ctx; (void)handle;
+	(void)ctx; (void)handle; (void)life_ms;
 	return TNL_OK;
 }
 API int tnl_grace_end(tnl_ctx *ctx, uint32_t kind, uint64_t *purged)

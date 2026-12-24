@@ -12,7 +12,7 @@ Build-Depends: debhelper-compat (= 13),
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 
-Package: libtnlock1
+Package: libtnlock2
 Section: libs
 Architecture: amd64 arm64
 Multi-Arch: same
@@ -28,13 +28,13 @@ Description: shared open, lease and lock state with SMB and NFS semantics - libr
  every consumer maps.
  .
  This package contains the shared library that consumers call,
- libtnlock.so.1.
+ libtnlock.so.2.
 
 Package: libtnlock-dev
 Section: libdevel
 Architecture: amd64 arm64
 Multi-Arch: same
-Depends: libtnlock1 (= ${binary:Version}),
+Depends: libtnlock2 (= ${binary:Version}),
          ${misc:Depends}
 Description: shared open, lease and lock state with SMB and NFS semantics - headers
  tnlock keeps the open and lock state that the processes of a host must
@@ -52,7 +52,7 @@ Package: truenas-tnlock
 Architecture: amd64 arm64
 # tnlockd carries the engine itself, but it and the servers' library
 # must agree on the region's format, so they move together.
-Depends: libtnlock1 (= ${binary:Version}),
+Depends: libtnlock2 (= ${binary:Version}),
          ${shlibs:Depends},
          ${misc:Depends}
 Description: shared open, lease and lock state with SMB and NFS semantics - daemon

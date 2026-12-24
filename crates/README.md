@@ -14,7 +14,7 @@ table. `truenas_ros` brings the `bitflags` crate. All build with Rust
 |---|---|---|---|
 | `abi/` | `tnl_abi` | library | nothing on its own: the C ABI's types, which the library and the client share |
 | `core/` | `tnl_core` | library | nothing on its own: the engine the library and the tools use |
-| `direct/` | `tnl_direct` | `cdylib` | `libtnl_direct.so`, installed as `libtnlock.so.1` |
+| `direct/` | `tnl_direct` | `cdylib` | `libtnl_direct.so`, installed as `libtnlock.so.2` |
 | `tools/` | `tnl_tools` | library and two programs | `tnlockd` and `tnlockctl` |
 | `client/` | `tnlock-client` | library, a workspace of its own | nothing on its own: the safe calls Rust servers make into `libtnlock.so` |
 

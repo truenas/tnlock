@@ -329,7 +329,7 @@ fn a_purge_after_a_timeout_leaves_the_break_to_its_key() {
         // the write recalls it (S3.4 step 4).
         let write_open = oreq(ino, TNL_WRITE, SHARE_ALL);
         assert_eq!(open(engine, &mut writer, &write_open).0, TNL_BREAK_PENDING, "file {}", ino);
-        let status = engine.orphan_expired(&server.caller, &mut server.scratch, opened.handle);
+        let status = engine.orphan_expired(&server.caller, &mut server.scratch, opened.handle, 0);
         assert_eq!(status, TNL_OK);
         advance(engine, 60);
         if revoke {

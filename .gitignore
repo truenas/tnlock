@@ -6,7 +6,7 @@
 /debian/cargo/
 /debian/rustup/
 /debian/tmp/
-/debian/libtnlock1/
+/debian/libtnlock[0-9]*/
 /debian/libtnlock-dev/
 /debian/truenas-tnlock/
 /debian/.debhelper/

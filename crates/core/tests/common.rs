@@ -470,6 +470,13 @@ pub fn who(engine: &SimEngine) -> Who {
     Who { caller: Caller::new(proc, proc_gen, ctx, ctx_gen), scratch: Scratch::new() }
 }
 
+/// Another context of the process of `who`.
+pub fn another_ctx(engine: &SimEngine, who: &Who) -> Who {
+    let (proc, proc_gen) = (who.caller.proc_, who.caller.proc_gen);
+    let (ctx, ctx_gen) = engine.ctx_attach(proc, proc_gen).expect("ctx");
+    Who { caller: Caller::new(proc, proc_gen, ctx, ctx_gen), scratch: Scratch::new() }
+}
+
 /// In the tests, TNL_READ, TNL_WRITE and TNL_DELETE in `access` stand for
 /// READ_DATA, WRITE_DATA and DELETE. Higher bits are NT rights as they are
 /// (S3.1).

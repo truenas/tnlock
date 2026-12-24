@@ -184,7 +184,10 @@ fn local_maps_access() {
         (ACC_READ_DATA | ACC_WRITE_DATA | ACC_APPEND_DATA, SHARE_ALL)
     );
     assert_eq!(args.flags & (OPEN_BREAK_HANDLE | OPEN_KIND_LOCAL), OPEN_KIND_LOCAL);
-    assert!(args.lease.is_zero(), "a LOCAL open has no grant");
+    // The client's key spares its delegation, and asks for no caching.
+    assert_eq!((args.lease, args.flags & OPEN_RECALL, args.want), (key(1), OPEN_RECALL, 0));
+    let no_client = OpenReq { client: Key::default(), ..local(TNL_READ) };
+    assert_eq!((ok(&no_client).lease, ok(&no_client).flags & OPEN_RECALL), (Key::default(), 0));
     let args = ok(&local(TNL_DELETE));
     assert_eq!((args.access, args.flags & OPEN_BREAK_HANDLE), (ACC_DELETE, OPEN_BREAK_HANDLE));
     assert_eq!(ok(&local(0)).access, ACC_READ_ATTRIBUTES);

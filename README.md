@@ -25,7 +25,7 @@ rules, the C ABI, the tests and the design documents are all here.
 | `docs/GAPS.md` | what the library covers, and what is missing |
 | `crates/` | the Rust crates: the C ABI's types, the engine, the library, the tools, and `tnlock-client` for Rust servers (`crates/README.md`) |
 | `dist/` | the systemd unit and tmpfiles.d entry of `tnlockd` |
-| `debian/` | the Debian packages `libtnlock1`, `libtnlock-dev` and `truenas-tnlock` |
+| `debian/` | the Debian packages `libtnlock2`, `libtnlock-dev` and `truenas-tnlock` |
 | `tests/c/` | the C conformance suite, crash storm, thread test, traces |
 | `tests/abi/` | a second C ABI test, written with the engine |
 | `tests/mp/` | tests between processes: a peer that corrupts the region, and one that rewrites its layout (`tests/mp/README.md`) |
@@ -64,6 +64,7 @@ lists them.
 | `tests/c/conform_all.sh out/libtnl_null.so` | must fail: the tests still bite |
 | `tests/nm_check.sh out/libtnl_direct.so` | the library exports `tnl_*` only, and holds no change-hook code |
 | `tests/abi/build.sh && out/abi_test out/libtnl_direct.so` | the second ABI test |
+| `tests/abi/version.sh` | a change of the headers that breaks a caller raised the library's version (`ABI.md`) |
 | `tests/mp/build.sh && tests/mp/run.sh` | the region's guards and its fixed block, against a peer that writes into it |
 | `tests/lint.sh` | the rules of `CONTRIBUTING.md` that a script can check |
 | `examples/run.sh` | the examples, against a tnlockd of their own |

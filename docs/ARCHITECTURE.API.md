@@ -142,11 +142,12 @@ at each parent, the announcement and the move of paths cover a
 rename.
 
 The courtesy orphan of an NFS client whose lease expired is built too,
-as `tnl_orphan_expired(ctx, handle)` (S6.6). It gives way, with its
-locks, to any conflicting open, lock, I/O check or break (RFC 8881
-8.4.3). So is the end of grace, as `tnl_grace_end(ctx, kind, &purged)`
-(S6.7). It purges the orphans and orphan grants of protocol `kind` that
-were there when the caller's process attached (RFC 8881 8.4.2.1).
+as `tnl_orphan_expired(ctx, handle, life_ms)` (S6.6). It gives way, with
+its locks, to any conflicting open, lock, I/O check or break (RFC 8881
+8.4.3). When it ends, `ctx` gets `TNL_EV_PURGED` (S9.3). So is the end
+of grace built, as `tnl_grace_end(ctx, kind, &purged)` (S6.7). It purges
+the orphans and orphan grants of protocol `kind` that were there when
+the caller's process attached (RFC 8881 8.4.2.1).
 
 This proposal leaves unchanged the break, wait and timeout rules of SPEC
 S4, byte-range locks (S7), events, `tnl_reconnect` and records. The

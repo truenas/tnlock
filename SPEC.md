@@ -296,8 +296,21 @@ For a LOCAL open, `access` is made of three bits.
 - `TNL_DELETE` is DELETE.
 
 An access of 0 is READ_ATTRIBUTES alone, which makes an attribute open
-(S3.3). The open shares read, write and delete, and it asks for no
-grant.
+(S3.3). The open shares read, write and delete, and it gets no grant.
+
+`client` may be the key of the NFS4 client that the open serves, which
+is the `client` of that client's NFS4 opens. Then the open breaks no
+delegation of that client. Neither does a `tnl_break()` or a lock
+through it, and its hold does not hold back that client's delegation
+(S4.11). With a `client` of 0, or one that names no NFS4 client, the
+open spares no delegation.
+
+RFC 8881 18.30.4 recalls for a SETATTR a delegation "that is held by a
+client other than the one doing the SETATTR". Its section 10.4.4 also
+names REMOVE and RENAME, and does not say whether they recall the
+delegation of the client that sends them. That client knows of its own
+change, so a recall would tell it nothing. A server that wants to recall
+that delegation too passes a `client` of 0.
 
 A LOCAL open with `TNL_DELETE` is a delete open, which breaks handle
 caching before the name goes (S4.3). It serves a protocol that removes
@@ -941,9 +954,14 @@ So an SMB2 client that sends an NFS4 client's key gets a grant of its
 own, and it breaks the NFS4 client's grant as any other key would.
 
 A zero key means no grant, and `granted` is 0. That is the case for an
-SMB2 open with oplock level 0, and for a LOCAL open. tnlock reads no
-`key`, `lease_state` or `epoch` of such an SMB2 open, so a `lease_state`
-that S4.2 refuses gives no error.
+SMB2 open with oplock level 0. tnlock reads no `key`, `lease_state` or
+`epoch` of such an SMB2 open, so a `lease_state` that S4.2 refuses gives
+no error.
+
+A LOCAL open gets no grant, and its `granted` is 0. Its `client` is its
+key only for the breaks and holds of S3.0. So it never counts as an open
+of that client's delegation, and it is never the delegation's home
+(S4.4).
 
 A file has at most one grant per key. Opens with the same key share the
 grant and never break it. An oplock's key is its open's own (S3.0). So
@@ -1494,7 +1512,8 @@ open. An orphan is purged in four cases.
   (S3.4 steps 2 to 4, S4.7, S5.1, S7.6).
 - Its grant loses handle caching at a timeout (S4.6).
 - Its `durable_ms` has passed since tnlock noticed that its owner ended
-  (S1.6). `durable_ms` comes from the open request, and 0 means 60000.
+  (S1.6). `durable_ms` comes from the open request, and 0 means 60000. A
+  courtesy orphan has a life of its own instead (S6.6).
 
 In the second case, MS-SMB2 3.3.4.7 closes a durable open with no
 connection when "The new lease state indicated by the object store does
@@ -1601,8 +1620,8 @@ process that restarts finds its state for each orphan that it left.
 
 When an NFS4 client's lease expires, its server may keep the client's
 state, but a conflicting request must not wait for it (RFC 8881 8.4.3).
-`tnl_orphan_expired(handle)` makes the open an orphan now, as its
-owner's end would (S6.2), whatever its grant.
+`tnl_orphan_expired(handle, life_ms)` makes the open an orphan now, as
+its owner's end would (S6.2), whatever its grant.
 
 A courtesy orphan gives way to every conflict, even when it is the
 orphan of a persistent open. An open that its share modes refuse (S3.4
@@ -1611,10 +1630,18 @@ lock or an I/O check that meets one of its locks (S7.3, S7.8) purge it
 with all its locks, as RFC 8881 8.4.3 revokes every lock of a stateid. A
 lock test does not count its locks (S7.7).
 
-Its `durable_ms` counts from the call. When the client comes back,
-`tnl_reconnect()` takes the open back (S6.4). Only a durable NFS4 open
-of the caller's process can become a courtesy orphan. Another open gives
-`TNL_INVALID`, and a handle that names no open gives `TNL_NOT_FOUND`.
+The orphan expires `life_ms` after the call, where 0 means 60000. The
+open's `durable_ms` covers a restart of the server, which takes minutes,
+but a server may keep a client that went quiet for days. When the client
+comes back, `tnl_reconnect()` takes the open back (S6.4), and
+`durable_ms` is the open's life again.
+
+The context that makes the call gets `TNL_EV_PURGED` when the orphan is
+purged or expires (S9.3).
+
+Only a durable NFS4 open of the caller's process can become a courtesy
+orphan. Another open gives `TNL_INVALID`, and a handle that names no
+open gives `TNL_NOT_FOUND`.
 
 ### S6.7 Grace
 
@@ -1894,13 +1921,23 @@ a close with no closer, of an orphan or of an ending owner's open, would
 hand a delete over (S3.5). Its `file` is the file to delete, and its
 `token` is the delete cookie.
 
+`TNL_EV_PURGED` goes to the context that made an open a courtesy orphan
+(S6.6), when that orphan is purged or expires (S6.3). Its `file` and
+`client` are the orphan's, and its `token` is the orphan's cookie. So
+the server learns at once that a client it kept has lost state, and it
+can let go of the file. A `tnl_purge_orphan()` by the same process sends
+no such event, since that process knows of its own purge.
+
 ### S9.4 No lost events
 
-No event is lost while its context lives, with two exceptions.
+No event is lost while its context lives, with three exceptions.
 
 - A close with no closer must end. So when the region's event table is
   full, it drops the `TNL_EV_BREAK` of a recall grant that its delete
   hand-over takes away (S3.5).
+- A purge must go on too. So a full event table drops the
+  `TNL_EV_PURGED` of the orphan. The server then learns that the orphan
+  is gone when `tnl_reconnect()` does not find it.
 - A later `TNL_EV_BREAK` of the same grant replaces in place a
   `TNL_EV_BREAK` that the context has not read yet. The later event
   carries the current from, to, epoch and flags.
@@ -1910,7 +1947,9 @@ a new grant of that key replaces the unread break of the grant before
 it. Only a break to the same context replaces one. A break sent to a new
 home (S4.4, S6.4) leaves the old home's unread event as it is. A context
 that does not read its events then holds at most one break event per
-grant, and it cannot fill the region's event table.
+grant, so breaks cannot fill the region's event table. A context that
+makes courtesy orphans must read its events, since each one that is
+purged or expires adds an event.
 
 Events for an owner that ended are dropped.
 
@@ -1924,11 +1963,11 @@ the call returns 0. The same layout means this format, and the same
 config once defaults are applied. Any other file there gives `-EEXIST`.
 
 The config's `size` says how many bytes of it the caller has. A `size`
-of 0 stands for version 1's 24 bytes. Version 2, of 36 bytes, adds the
-caps of S10.7. A `flags` bit or a `pad` that is not 0 gives `-EINVAL`. A
-`size` over 4096, or a set byte past the fields that the library knows,
-gives `-E2BIG`. So a field or flag that a later version adds is never
-dropped unseen.
+of 0 stands for the first 24 bytes, which end before the caps of S10.7.
+A `flags` bit or a `pad` that is not 0 gives `-EINVAL`. A `size` over
+4096, or a set byte past the fields that the library knows, gives
+`-E2BIG`. So a field or flag that a later version adds is never dropped
+unseen.
 
 Of concurrent calls, one creates the region. If the region's directory
 is missing, the call creates it with mode 0700 whatever the umask. It

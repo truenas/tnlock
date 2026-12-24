@@ -11,8 +11,9 @@ cd "$(dirname "$0")/.."
 LIB=$(realpath "${1:-out/libtnl_direct.so}")
 D=$(mktemp -d /dev/shm/tnl-client-lib-XXXXXX)
 trap 'rm -rf "$D"' EXIT
-ln -s "$LIB" "$D/libtnlock.so.1"
-ln -s libtnlock.so.1 "$D/libtnlock.so"
+SONAME=libtnlock.so.$(sed -n 's/^#define TNL_ABI_VERSION //p' include/tnlock.h)
+ln -s "$LIB" "$D/$SONAME"
+ln -s "$SONAME" "$D/libtnlock.so"
 export TNLOCK_LIB_DIR="$D" LD_LIBRARY_PATH="$D"
 T=target/client
 for m in crates/client/Cargo.toml examples/rust/Cargo.toml; do

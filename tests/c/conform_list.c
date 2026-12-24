@@ -895,7 +895,7 @@ void t_serve(void)
 	EQ(api.serve(cur_region(), &other), -EEXIST);
 	EQ(api.serve(cur_region(), NULL), -EEXIST);
 	EQ(p_file_info(peer_a, &file, &file_info), TNL_OK);
-	/* Size 0 is version 1's. A flag, or a set byte past the fields the
+	/* Size 0 is the first 24 bytes. A flag, or a set byte past the fields the
 	 * library knows, is refused rather than dropped. */
 	other = cfg;
 	other.size = 0;

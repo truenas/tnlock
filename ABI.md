@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LGPL-3.0-or-later -->
 # ABI contract
 
-This is what a consumer of `libtnlock.so.1` may rely on. The surface is
+This is what a consumer of `libtnlock.so.2` may rely on. The surface is
 plain C. It has no callback into the caller's allocator, no C++ and no
 variadic functions. C, Rust and other callers are all served the same
 way.
@@ -13,52 +13,57 @@ What checks each claim:
 | `crates/abi/src/lib.rs`, 26 `const assert!` blocks | the Rust `#[repr(C)]` types that the library and `tnlock-client` share, with 26 `size_of` and 49 `offset_of` checks. They are compile-time asserts, so every `cargo build` runs them. |
 | `tests/abi/abi_test.c`, 73 `_Static_assert` (24 sizes, 49 offsets) | the same numbers as the C compiler lays them out. They fire when `tests/abi/build.sh` compiles `abi_test`. |
 | `out/abi_test`, 42 cases | the boundary at run time: opens, grants, locks, records, events, reconnect, directory changes. |
-| `tests/nm_check.sh` | every exported symbol begins with `tnl_`, and the exports are the names `debian/libtnlock1.symbols` lists, no more and no fewer. |
-| `debian/libtnlock1.symbols`, 65 entries | the export list by name. `debian/rules` sets `DPKG_GENSYMBOLS_CHECK_LEVEL = 4`. So when the library gains or loses a symbol, the Debian build fails until the file records it. |
+| `tests/abi/version.sh` | a change of the public headers that breaks a caller raises `TNL_ABI_VERSION`. `tests/abi/version_test.sh` checks that it refuses such a change and lets an added call pass. |
+| `tests/nm_check.sh` | every exported symbol begins with `tnl_`, and the exports are the names `debian/libtnlock2.symbols` lists, no more and no fewer. |
+| `debian/libtnlock2.symbols`, 65 entries | the export list by name. `debian/rules` sets `DPKG_GENSYMBOLS_CHECK_LEVEL = 4`. So when the library gains or loses a symbol, the Debian build fails until the file records it. |
 
 A claim below that nothing checks is marked NOT ENFORCED.
 
-`build.sh` does not build `abi_test`, and nothing in the tree runs
-`tests/nm_check.sh`. Both are run by hand. README.md lists the
-commands.
+`build.sh` does not build `abi_test`. `check.sh` in
+`.github/workflows/scripts` runs all of these but the Debian build, and
+README.md lists the commands.
 
 ## Versioning
 
-`TNL_ABI_VERSION` is 1, and the ABI is **NOT FROZEN**.
+`TNL_ABI_VERSION` is 2.
 
-Nothing has been released, and there are no consumers. Nothing in this
-repository names one, and nothing declares the ABI stable. The only
-callers in the tree are its own `tnlockd`, `tnlockctl`,
-`tnlock-client`, examples, test suites and benchmarks. They move
-with the library. While the version is 1, any field may move, any
-struct may change size, and any constant may change value. Nothing in
-this document is a promise until the version is bumped past 1.
+A change that breaks a caller raises it. Such a change alters or removes
+a call, a type or a constant of the public headers. A call, a type or a
+constant that is only added breaks no caller, so it leaves the version
+as it is.
+
+No old form is kept. A call changes in place, and the callers in this
+repository change with it. They are `tnlockd`, `tnlockctl`,
+`tnlock-client`, the examples, the test suites and the benchmarks. A
+caller elsewhere is built for one version, and it loads only the library
+of that version.
+
+`tests/abi/version.sh` compares the public headers with those of the
+commit on master that the branch started from. It fails when a change
+broke a caller and the version stayed. It reads only what the headers
+declare. So a call that keeps its signature and comes to do something
+else needs a raise too, which the check cannot see.
 
 `crates/direct/build.rs` reads `#define TNL_ABI_VERSION` out of
 `include/tnlock.h`, and makes the SONAME `libtnlock.so.N` from it. So a
-bump always gives a new SONAME and a new Debian package. At 1 the
-SONAME is `libtnlock.so.1` and the binary package is `libtnlock1`.
-`readelf -d` on the built library and `dpkg-gensymbols -c4` against
-`debian/libtnlock1.symbols` confirm this.
+raise always gives a new SONAME. The scripts that build, test and
+package the library read the same line. These parts of the tree hold the
+number in their names or their text, and a raise changes each of them.
 
-The rules below are what a bump will mean once the ABI is frozen.
+- The files `debian/libtnlockN.*`, and the package `libtnlockN` in
+  `debian/control`.
+- The version of the crate `tnlock-client`, which is 0.N.0, in its
+  `Cargo.toml` and in the lock files of `crates/client` and
+  `examples/rust`.
+- This document, `README.md`, `crates/README.md`,
+  `crates/direct/README.md` and `docs/ARCHITECTURE.DAEMON.md`.
 
-A bump may:
+`readelf -d` on the built library shows the SONAME, and
+`dpkg-gensymbols -c4` against `debian/libtnlock2.symbols` checks it in
+the Debian build.
 
-- append fields to a struct that carries a `size` field;
-- add functions;
-- add enum values and `TNL_*` flag bits.
-
-A bump may not:
-
-- reorder or resize an existing field;
-- change a function's signature;
-- change the numeric value of an existing constant;
-- remove an export.
-
-Two structs carry `size`: `tnl_config` and `tnl_stats`. Only those two
-may grow. Every other struct is final at an ABI version. Growing one
-needs a new type or a bump.
+Two structs carry `size`, `tnl_config` and `tnl_stats`. So the library
+can tell how much of the struct the caller has (SPEC S10.1, S11.4).
 
 ## The opaque context
 
@@ -197,12 +202,12 @@ Unknown values elsewhere **are** rejected with `TNL_INVALID`:
 
 - `tnl_config` (input): the library copies `min(size,
   sizeof(tnl_config))` bytes, so a shorter struct from an older build
-  works. A `size` of 0 stands for version 1's 24 bytes. Version 2, of
-  36 bytes, adds the caps of SPEC S10.7. A `size` of 0 never stands
-  for the library's own size, since a later version may grow that past
-  what an older caller zeroed. Bytes past the fields the library knows
-  must be 0. A byte there that is not, or a `size` over 4096, gives
-  `-E2BIG`, as Linux's `copy_struct_from_user()` does. So a field that
+  works. A `size` of 0 stands for the first 24 bytes, which end before
+  the caps of SPEC S10.7. A `size` of 0 never stands for the library's
+  own size, since a later version may grow that past what an older
+  caller zeroed. Bytes past the fields the library knows must be 0. A
+  byte there that is not, or a `size` over 4096, gives `-E2BIG`, as
+  Linux's `copy_struct_from_user()` does. So a field that
   a newer caller sets is never dropped unseen. `cfg` itself may be NULL
   for all defaults.
 - `tnl_stats` (output): `size` is the buffer's size on entry and the
@@ -307,7 +312,7 @@ library and move with it.
   and `include/tnlock_iter.h` only, and `debian/libtnlock-dev.install`
   lists those two.
 - Its five calls **are** exported from the library, because a tool
-  resolves them by name after `dlopen()`. `debian/libtnlock1.symbols`
+  resolves them by name after `dlopen()`. `debian/libtnlock2.symbols`
   lists them.
 - Nothing in it is covered by `TNL_ABI_VERSION`. A field may move or
   go without the version changing.
