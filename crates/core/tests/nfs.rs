@@ -433,6 +433,97 @@ fn an_io_open_recalls_other_clients_delegations_only() {
     engine.check().unwrap();
 }
 
+/// A LOCAL open of `access` on `file` for NFS4 client `key`. A `key` of 0
+/// names no client.
+fn local(engine: &SimEngine, who: &mut Who, ino: u64, access: u32, key: u64) -> (i32, OpenRes) {
+    let req = OpenReq {
+        file: fid(ino),
+        client: if key == 0 { Key::default() } else { keys(key).0 },
+        ..OpenReq::local(LocalOpen { access, ..LocalOpen::default() })
+    };
+    let mut args = OpenArgs::default();
+    assert_eq!(tnl_core::req::open_args(&req, &mut args), TNL_OK);
+    open(engine, who, &args)
+}
+
+/// Gives clients 1 and 2 a read delegation of file `ino` each.
+fn delegate_to_both(engine: &SimEngine, server: &mut Who, ino: u64) {
+    for key in [1, 2] {
+        let (_, res) = open(engine, server, &nfs(ino, NFS_READ | WANT_READ, DENY_NONE, key));
+        assert_eq!(res.granted, CACHE_READ, "client {}", key);
+    }
+}
+
+/// The clients whose delegation a break event of `who` recalls.
+fn recalled(engine: &SimEngine, who: &Who) -> Vec<Key> {
+    events(engine, who).iter().filter(|e| e.type_ == EV_BREAK).map(|e| e.client).collect()
+}
+
+/// S3.0 (RFC 8881 18.30.4): a LOCAL open for a REMOVE or a RENAME recalls
+/// every delegation but that of the client it names. So does a change of
+/// attributes through one. One that names no client recalls them all.
+#[test]
+fn a_local_open_spares_the_delegation_of_the_client_it_names() {
+    let region = env("nfs-local-own");
+    let engine = &region.engine;
+    let mut server = who(engine);
+    let (first, second) = (keys(1).0, keys(2).0);
+    delegate_to_both(engine, &mut server, 30);
+    assert_eq!(local(engine, &mut server, 30, TNL_DELETE, 1).0, TNL_BREAK_PENDING);
+    assert_eq!(recalled(engine, &server), vec![second]);
+    assert_eq!(deleg_return(engine, &mut server, 30, 2), TNL_OK);
+    assert_eq!(local(engine, &mut server, 30, TNL_DELETE, 1).0, TNL_OK);
+    assert_eq!(deleg(engine, 30, 1), Some(CACHE_READ));
+    // While the name goes, no other client gets a delegation (S4.11).
+    assert_eq!(deleg_return(engine, &mut server, 30, 1), TNL_OK);
+    let deleg_open = |key| nfs(30, NFS_READ | WANT_READ, DENY_NONE, key);
+    assert_eq!(open(engine, &mut server, &deleg_open(2)).1.granted, 0);
+    assert_eq!(open(engine, &mut server, &deleg_open(1)).1.granted, CACHE_READ);
+
+    for (ino, what) in [(31, BREAK_ATTR), (32, BREAK_SECURITY)] {
+        delegate_to_both(engine, &mut server, ino);
+        let handle = local(engine, &mut server, ino, 0, 1).1.handle;
+        assert_eq!(brk(engine, &mut server, handle, what).0, TNL_BREAK_PENDING);
+        assert_eq!(recalled(engine, &server), vec![second], "a change of {}", what);
+        assert_eq!(deleg(engine, ino, 1), Some(CACHE_READ));
+    }
+
+    delegate_to_both(engine, &mut server, 36);
+    let handle = local(engine, &mut server, 36, 0, 1).1.handle;
+    assert_eq!(lock(engine, &mut server, &lk(handle, 1, 0, 8, LK_EXCL)).0, TNL_BREAK_PENDING);
+    assert_eq!(recalled(engine, &server), vec![second], "a lock");
+
+    delegate_to_both(engine, &mut server, 33);
+    assert_eq!(local(engine, &mut server, 33, TNL_DELETE, 0).0, TNL_BREAK_PENDING);
+    let mut both = recalled(engine, &server);
+    both.sort_by_key(|key| *key != first);
+    assert_eq!(both, vec![first, second]);
+    engine.check().unwrap();
+}
+
+/// S4.1: a LOCAL open is no open of the delegation it spares. So a recall
+/// still goes to the context that holds the delegation, and a client
+/// without one gets none.
+#[test]
+fn a_local_open_never_takes_over_the_delegation_it_spares() {
+    let region = env("nfs-local-home");
+    let engine = &region.engine;
+    let mut server = who(engine);
+    let mut remover = another_ctx(engine, &server);
+    let (_, res) = open(engine, &mut server, &nfs(34, NFS_READ | WANT_READ, DENY_NONE, 1));
+    assert_eq!(res.granted, CACHE_READ);
+    assert_eq!(close(engine, &mut server, res.handle).0, TNL_OK);
+    let (status, opened) = local(engine, &mut remover, 34, 0, 1);
+    assert_eq!((status, opened.granted), (TNL_OK, 0));
+    assert_eq!(local(engine, &mut remover, 34, TNL_DELETE, 0).0, TNL_BREAK_PENDING);
+    assert_eq!(recalled(engine, &remover), vec![]);
+    assert_eq!(recalled(engine, &server), vec![keys(1).0]);
+
+    assert_eq!(local(engine, &mut remover, 35, 0, 1).0, TNL_OK);
+    assert_eq!(info(engine, &mut remover, 35).expect("counts").grants, 0);
+    engine.check().unwrap();
+}
+
 /// S4.7: a write through an I/O open breaks read caching as a data change
 /// does, and a read takes only write caching.
 #[test]

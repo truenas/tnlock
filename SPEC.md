@@ -296,8 +296,21 @@ For a LOCAL open, `access` is made of three bits.
 - `TNL_DELETE` is DELETE.
 
 An access of 0 is READ_ATTRIBUTES alone, which makes an attribute open
-(S3.3). The open shares read, write and delete, and it asks for no
-grant.
+(S3.3). The open shares read, write and delete, and it gets no grant.
+
+`client` may be the key of the NFS4 client that the open serves, which
+is the `client` of that client's NFS4 opens. Then the open breaks no
+delegation of that client. Neither does a `tnl_break()` or a lock
+through it, and its hold does not hold back that client's delegation
+(S4.11). With a `client` of 0, or one that names no NFS4 client, the
+open spares no delegation.
+
+RFC 8881 18.30.4 recalls for a SETATTR a delegation "that is held by a
+client other than the one doing the SETATTR". Its section 10.4.4 also
+names REMOVE and RENAME, and does not say whether they recall the
+delegation of the client that sends them. That client knows of its own
+change, so a recall would tell it nothing. A server that wants to recall
+that delegation too passes a `client` of 0.
 
 A LOCAL open with `TNL_DELETE` is a delete open, which breaks handle
 caching before the name goes (S4.3). It serves a protocol that removes
@@ -941,9 +954,14 @@ So an SMB2 client that sends an NFS4 client's key gets a grant of its
 own, and it breaks the NFS4 client's grant as any other key would.
 
 A zero key means no grant, and `granted` is 0. That is the case for an
-SMB2 open with oplock level 0, and for a LOCAL open. tnlock reads no
-`key`, `lease_state` or `epoch` of such an SMB2 open, so a `lease_state`
-that S4.2 refuses gives no error.
+SMB2 open with oplock level 0. tnlock reads no `key`, `lease_state` or
+`epoch` of such an SMB2 open, so a `lease_state` that S4.2 refuses gives
+no error.
+
+A LOCAL open gets no grant, and its `granted` is 0. Its `client` is its
+key only for the breaks and holds of S3.0. So it never counts as an open
+of that client's delegation, and it is never the delegation's home
+(S4.4).
 
 A file has at most one grant per key. Opens with the same key share the
 grant and never break it. An oplock's key is its open's own (S3.0). So

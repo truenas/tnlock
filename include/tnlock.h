@@ -446,12 +446,17 @@ void tnl_detach(tnl_ctx *ctx);
  *     TNL_OPEN_TRUNCATE), DELETE (TNL_DELETE) or HEAD (0).
  *   - An NFS4 REMOVE or RENAME of a file others have open. The server
  *     opens with TNL_DELETE, does the unlink, then calls tnl_close().
+ *   - An NFS4 SETATTR of a client that has no open of the file. The
+ *     server opens with 0, calls tnl_break(), sets the attributes, then
+ *     calls tnl_close().
  *   - An NFS4 READ, WRITE or SETATTR of the size with a special stateid.
- *     The server passes TNL_OPEN_IO, TNL_READ or TNL_WRITE, the bytes in
- *     `off` and `len`, and the NFS4 client's key in `client`, so that
- *     the client's own delegation stays (S3.7). The open checks share
- *     modes and Windows locks over the bytes, breaks as the I/O must, and
- *     holds the bytes against new Windows locks until tnl_close().
+ *     The server passes TNL_OPEN_IO, TNL_READ or TNL_WRITE, and the bytes
+ *     in `off` and `len` (S3.7). The open checks share modes and Windows
+ *     locks over the bytes, breaks as the I/O must, and holds the bytes
+ *     against new Windows locks until tnl_close().
+ *
+ * With the NFS4 client's key in `client`, a LOCAL open, and a break or a
+ * lock through it, leaves that client's own delegation alone.
  *
  * Names (S3.8): an open of a file that the server found by name passes
  * that name's tnl_name_key() in `name_key`, with every kind. While
@@ -470,10 +475,12 @@ typedef struct tnl_open_req {
 	uint32_t flags;		/**< TNL_OPEN_* */
 	tnl_fileid file;
 	tnl_key client;		/**< The client that opens. It is the
-				     ClientGuid for SMB2, a key of its
-				     client_owner4 for NFS4, and the
-				     caller's choice for LOCAL. With
-				     `cookie`, it is the durable id. */
+				     ClientGuid for SMB2 and a key of its
+				     client_owner4 for NFS4. For LOCAL it
+				     is the NFS4 client whose delegation
+				     the open spares, or the caller's
+				     choice. With `cookie`, it is the
+				     durable id. */
 	uint64_t cookie;	/**< The server's id for the open, or 0
 				     for none. It serves as the durable id
 				     and the delete cookie. */

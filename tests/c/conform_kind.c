@@ -539,6 +539,12 @@ void t_kind_local(void)
 	req = nfs4(2033, NFS_BOTH | WANT_WRITE, DENY_NONE, 1);
 	EQ(p_open_t(peer_a, 0, &req, &res_a), TNL_OK);
 	EQ(res_a.granted, CACHE_READ_WRITE);
+	/* The open spares the delegation of the client it names. */
+	req_b = local(2033, 0);
+	req_b.client = ckey(1);
+	EQ(p_open_t(peer_b, 0, &req_b, &res_b), TNL_OK);
+	EXPECT(no_break(peer_a, 2033, 50), "a client recalled its own delegation");
+	EQ(p_close(peer_b, 0, res_b.handle, NULL), TNL_OK);
 	req_b = local(2033, 0);
 	EQ(p_open_t(peer_b, 0, &req_b, &res_b), TNL_BREAK_PENDING);
 	EXPECT(wait_break(peer_a, 2033, &event, 2000), "no recall");

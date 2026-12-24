@@ -819,9 +819,7 @@ impl<P: Platform> Engine<P> {
     ) -> Option<Brk> {
         let (client, lease, recall) = {
             let open_slot = self.open_s(open);
-            let recall = self.open_grant(txn.log(), open_slot).is_some_and(|(_, grant_slot)| {
-                grant_slot.flags.load(Relaxed) & GRANT_FLAG_RECALL != 0
-            });
+            let recall = open_slot.flags.load(Relaxed) as u32 & OPEN_RECALL != 0;
             (open_slot.client.get(), open_slot.lease.get(), recall)
         };
         if self.orphans_block(txn.log(), file, &client, &lease, recall, &target_of) {

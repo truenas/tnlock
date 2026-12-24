@@ -306,6 +306,8 @@ pub fn nfs4_downgrade(
 /// WRITE_DATA and APPEND_DATA, and delete access is DELETE. The open shares
 /// all three. Delete access breaks handle caching first (OPEN_BREAK_HANDLE).
 /// No access at all is an attribute open, with READ_ATTRIBUTES alone (S3.3).
+/// The key of `client`'s recall grant spares that grant in the breaks, and
+/// the open itself gets no grant.
 fn local(args: &mut KindArgs, client: &Key, cookie: u64, open: &LocalOpen) -> Result<(), i32> {
     if open.access & !(TNL_READ | TNL_WRITE | TNL_DELETE) != 0
         || open.pad != 0
@@ -314,7 +316,7 @@ fn local(args: &mut KindArgs, client: &Key, cookie: u64, open: &LocalOpen) -> Re
         return Err(TNL_INVALID);
     }
     if args.flags & OPEN_IO != 0 {
-        io(args, client, cookie, open)?;
+        io(args, cookie, open)?;
     } else if open.off | open.len != 0 {
         return Err(TNL_INVALID);
     }
@@ -334,16 +336,19 @@ fn local(args: &mut KindArgs, client: &Key, cookie: u64, open: &LocalOpen) -> Re
     }
     args.share = TNL_READ | TNL_WRITE | TNL_DELETE;
     args.flags |= OPEN_KIND_LOCAL;
+    if !client.is_zero() {
+        args.lease = *client;
+        args.flags |= OPEN_RECALL;
+    }
     Ok(())
 }
 
 /// S3.7: an I/O open reads or writes, and lives for one I/O. A write
 /// breaks as a data change does, which is what a truncation breaks too
 /// (OPEN_BREAK_READ). RFC 8881 18.32.4: a WRITE recalls other clients'
-/// delegations. RFC 8881 10.4.1: the sender's own needs no recall, so the
-/// NFS4 client's key, as its recall grant has it, spares that grant in
-/// the breaks. The open itself gets no grant.
-fn io(args: &mut KindArgs, client: &Key, cookie: u64, open: &LocalOpen) -> Result<(), i32> {
+/// delegations. RFC 8881 10.4.1: the sender's own needs no recall, which
+/// `local` sees to.
+fn io(args: &mut KindArgs, cookie: u64, open: &LocalOpen) -> Result<(), i32> {
     // A size change is a write of its bytes, so it needs no OPEN_TRUNCATE.
     const NOT_IO: u32 =
         OPEN_DURABLE | OPEN_PERSIST | OPEN_DELETE_ON_CLOSE | OPEN_DIR | OPEN_TRUNCATE;
@@ -356,10 +361,6 @@ fn io(args: &mut KindArgs, client: &Key, cookie: u64, open: &LocalOpen) -> Resul
     }
     if open.access & TNL_WRITE != 0 {
         args.flags |= OPEN_BREAK_READ;
-    }
-    if !client.is_zero() {
-        args.lease = *client;
-        args.flags |= OPEN_RECALL;
     }
     args.io_off = open.off;
     args.io_len = open.len;

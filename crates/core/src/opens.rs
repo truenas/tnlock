@@ -865,7 +865,8 @@ impl<P: Platform> Engine<P> {
         if args.flags & OPEN_BREAK_HANDLE != 0 {
             self.hold_open(&mut txn, file, open);
         }
-        if !args.lease.is_zero() {
+        // The key of a LOCAL open only spares its client's delegation (S3.0).
+        if !args.lease.is_zero() && args.flags & OPEN_KIND_LOCAL == 0 {
             let (mut grant, mut limit) = if fresh {
                 // On a new file, only a directory limits the grant (S4.4).
                 (0, if args.flags & OPEN_DIR != 0 { args.want & !CACHE_WRITE } else { args.want })
