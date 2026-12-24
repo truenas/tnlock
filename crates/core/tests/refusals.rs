@@ -512,10 +512,10 @@ fn counters_never_fall_while_contexts_come_and_go() {
     let _reader = who(engine);
     let (proc, proc_gen) = engine.proc_attach(1).expect("proc");
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let (mut detaches, mut falls) = (0u64, 0u64);
+    let detaches = std::sync::atomic::AtomicU64::new(0);
+    let mut falls = 0u64;
     std::thread::scope(|scope| {
-        let counter = scope.spawn(|| {
-            let mut detaches = 0u64;
+        scope.spawn(|| {
             let (mut ctx, mut ctx_gen) = engine.ctx_attach(proc, proc_gen).expect("ctx");
             while !stop.load(Relaxed) {
                 for _ in 0..8 {
@@ -525,10 +525,11 @@ fn counters_never_fall_while_contexts_come_and_go() {
                 let caller = tnl_core::Caller::new(proc, proc_gen, ctx, ctx_gen);
                 engine.ctx_detach(&caller, ctx, ctx_gen);
                 (ctx, ctx_gen) = engine.ctx_attach(proc, proc_gen).expect("ctx");
-                detaches += 1;
+                detaches.fetch_add(1, Relaxed);
             }
-            detaches
         });
+        // On a busy machine all the reads could pass before that thread runs.
+        spin_for(|| detaches.load(Relaxed) > 0);
         let mut last = (0u64, 0u64);
         for _ in 0..40_000 {
             let mut stats = Stats::default();
@@ -538,8 +539,8 @@ fn counters_never_fall_while_contexts_come_and_go() {
             last = now;
         }
         stop.store(true, Relaxed);
-        detaches = counter.join().expect("counter");
     });
+    let detaches = detaches.into_inner();
     assert!(detaches > 0, "the context never detached");
     assert_eq!(falls, 0, "a counter fell in {} reads, over {} detaches", falls, detaches);
 }
