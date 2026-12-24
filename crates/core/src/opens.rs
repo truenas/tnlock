@@ -2110,8 +2110,14 @@ impl<P: Platform> Engine<P> {
     /// tnl_orphan_expired (S6.6; RFC 8881 8.4.3): the client of open
     /// `handle` let its lease expire, and its server keeps the client's
     /// state until another client needs it. The open becomes a courtesy
-    /// orphan.
-    pub fn orphan_expired(&self, caller: &Caller, scratch: &mut Scratch, handle: u64) -> i32 {
+    /// orphan, which lasts `life_ms`.
+    pub fn orphan_expired(
+        &self,
+        caller: &Caller,
+        scratch: &mut Scratch,
+        handle: u64,
+        life_ms: u32,
+    ) -> i32 {
         let Some((mut txn, open, file)) = self.lock_open(caller, handle) else {
             return TNL_NOT_FOUND;
         };
@@ -2122,7 +2128,15 @@ impl<P: Platform> Engine<P> {
             txn.done();
             return TNL_INVALID;
         }
+        // A rollback leaves this word as it is, and it means nothing without
+        // OPEN_STATE_COURTESY.
+        open_slot.io_len.store(life_ms as u64, Relaxed);
         self.make_orphan(&mut txn, file, open, self.platform.now_ms(), true);
+        // S9.3: this context gets the event of the orphan's end. It takes its
+        // place only now, since make_orphan asks which context held the open.
+        let open_slot = self.open_s(open);
+        open_slot.ctx.store(caller.ctx, Relaxed);
+        open_slot.ctx_gen.store(caller.ctx_gen, Relaxed);
         self.end_txn(txn, caller, scratch, TNL_OK)
     }
 

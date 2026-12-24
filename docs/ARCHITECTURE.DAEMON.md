@@ -704,9 +704,9 @@ new one before that (tnlockd, step 1 for either kind of region).
   `tnlockctl shutdown`. No server unit is bound to it (`BindsTo=`,
   `PartOf=`), since that would restart every server with tnlockd. The
   store and step 1 keep one region without it.
-- The Debian packages (`debian/`). `libtnlock1` installs the library as
-  `/usr/lib/<multiarch>/libtnlock.so.1`, its SONAME
-  (`crates/direct/build.rs` takes the 1 from `TNL_ABI_VERSION`).
+- The Debian packages (`debian/`). `libtnlock2` installs the library as
+  `/usr/lib/<multiarch>/libtnlock.so.2`, its SONAME
+  (`crates/direct/build.rs` takes the 2 from `TNL_ABI_VERSION`).
   `libtnlock-dev` installs the headers `tnlock.h` and `tnlock_iter.h`,
   and the `libtnlock.so` link. `truenas-tnlock` installs tnlockd,
   tnlockctl, their man pages and the two files above. The unit is

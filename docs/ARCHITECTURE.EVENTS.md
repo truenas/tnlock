@@ -158,6 +158,8 @@ the end of a directory change sends (SPEC S4.12).
   until it detaches (ARCHITECTURE.RECOVERY.md). That is at most one
   break per grant, one retry per file it waits on, and one
   `TNL_EV_DELETE` per file whose delete passed to it (SPEC S3.5, S9.3).
+  A context that made courtesy orphans also keeps one `TNL_EV_PURGED`
+  for each that ended, which nothing bounds but its reading them.
 - A break takes its node in its transaction, even one that replaces an
   unread break at the commit and gives the node back. So a node table
   that is full for other reasons still fails the operation that breaks.

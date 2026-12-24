@@ -26,7 +26,8 @@ and an HA failover.
   connection only then. A break that keeps handle caching keeps the
   orphan, and waits for its reconnect as a persistent orphan's break
   does. The orphan also goes when a timeout takes its handle caching,
-  or when `durable_ms` passes after its owner's end. `tnl_purge_orphan()`,
+  or when `durable_ms` passes after its owner's end. A courtesy orphan
+  has a life of its own in place of that. `tnl_purge_orphan()`,
   `tnl_fsid_revoke()` and `tnl_grace_end()` purge one too (S11.5,
   S11.6, S6.7). `tnl_reconnect(kind, client, cookie, new_owner_data)`
   also ends it. The call gives the orphan to the caller with a new
@@ -174,6 +175,9 @@ and an HA failover.
 - Lease expiry of a client. The server revokes, with `tnl_close` of the
   client's opens and `tnl_grant_release` of its delegations. Or it keeps
   each open as a courtesy orphan, with `tnl_orphan_expired` (SPEC S6.6).
+  That call says how long the orphan lasts, since a server may keep a
+  quiet client for days while `durable_ms` covers its own restart. The
+  server gets `TNL_EV_PURGED` when the orphan ends (SPEC S9.3).
   The client's delegations outlive its opens (SPEC S4.8), and RFC 8881
   10.2.1 lets the server free them at lease expiry too. A conflicting
   open, a conflicting lock, a conflicting `tnl_io_check`, or any break

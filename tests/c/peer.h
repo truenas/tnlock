@@ -100,7 +100,7 @@ struct api {
 			     const tnl_key *, uint32_t);
 	int (*break_extend)(tnl_ctx *, const tnl_fileid *, const tnl_key *,
 			    const tnl_key *, uint32_t);
-	int (*orphan_expired)(tnl_ctx *, uint64_t);
+	int (*orphan_expired)(tnl_ctx *, uint64_t, uint32_t);
 	int (*open_upgrade)(tnl_ctx *, uint64_t, uint32_t, uint32_t, uint32_t,
 			    tnl_open_res *);
 	int (*open_downgrade)(tnl_ctx *, uint64_t, uint32_t, uint32_t);
@@ -288,7 +288,7 @@ int p_grant_release(struct peer *proc, const tnl_fileid *file_id,
 		    uint32_t state);
 int p_break_extend(struct peer *proc, const tnl_fileid *file_id,
 		   const tnl_key *client, const tnl_key *lease, uint32_t ms);
-int p_orphan_expired(struct peer *proc, uint64_t handle);
+int p_orphan_expired(struct peer *proc, uint64_t handle, uint32_t life_ms);
 int p_grace_end(struct peer *proc, uint32_t kind, uint64_t *purged);
 /* A NULL owner_data keeps the orphan's (S6.4). */
 int p_reconnect(struct peer *proc, const tnl_key *client, uint64_t cookie,

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LGPL-3.0-or-later -->
 # ABI contract
 
-This is what a consumer of `libtnlock.so.1` may rely on. The surface is
+This is what a consumer of `libtnlock.so.2` may rely on. The surface is
 plain C. It has no callback into the caller's allocator, no C++ and no
 variadic functions. C, Rust and other callers are all served the same
 way.
@@ -14,8 +14,8 @@ What checks each claim:
 | `tests/abi/abi_test.c`, 73 `_Static_assert` (24 sizes, 49 offsets) | the same numbers as the C compiler lays them out. They fire when `tests/abi/build.sh` compiles `abi_test`. |
 | `out/abi_test`, 42 cases | the boundary at run time: opens, grants, locks, records, events, reconnect, directory changes. |
 | `tests/abi/version.sh` | a change of the public headers that breaks a caller raises `TNL_ABI_VERSION`. `tests/abi/version_test.sh` checks that it refuses such a change and lets an added call pass. |
-| `tests/nm_check.sh` | every exported symbol begins with `tnl_`, and the exports are the names `debian/libtnlock1.symbols` lists, no more and no fewer. |
-| `debian/libtnlock1.symbols`, 65 entries | the export list by name. `debian/rules` sets `DPKG_GENSYMBOLS_CHECK_LEVEL = 4`. So when the library gains or loses a symbol, the Debian build fails until the file records it. |
+| `tests/nm_check.sh` | every exported symbol begins with `tnl_`, and the exports are the names `debian/libtnlock2.symbols` lists, no more and no fewer. |
+| `debian/libtnlock2.symbols`, 65 entries | the export list by name. `debian/rules` sets `DPKG_GENSYMBOLS_CHECK_LEVEL = 4`. So when the library gains or loses a symbol, the Debian build fails until the file records it. |
 
 A claim below that nothing checks is marked NOT ENFORCED.
 
@@ -25,7 +25,7 @@ README.md lists the commands.
 
 ## Versioning
 
-`TNL_ABI_VERSION` is 1.
+`TNL_ABI_VERSION` is 2.
 
 A change that breaks a caller raises it. Such a change alters or removes
 a call, a type or a constant of the public headers. A call, a type or a
@@ -59,7 +59,7 @@ number in their names or their text, and a raise changes each of them.
   `crates/direct/README.md` and `docs/ARCHITECTURE.DAEMON.md`.
 
 `readelf -d` on the built library shows the SONAME, and
-`dpkg-gensymbols -c4` against `debian/libtnlock1.symbols` checks it in
+`dpkg-gensymbols -c4` against `debian/libtnlock2.symbols` checks it in
 the Debian build.
 
 Two structs carry `size`, `tnl_config` and `tnl_stats`. So the library
@@ -312,7 +312,7 @@ library and move with it.
   and `include/tnlock_iter.h` only, and `debian/libtnlock-dev.install`
   lists those two.
 - Its five calls **are** exported from the library, because a tool
-  resolves them by name after `dlopen()`. `debian/libtnlock1.symbols`
+  resolves them by name after `dlopen()`. `debian/libtnlock2.symbols`
   lists them.
 - Nothing in it is covered by `TNL_ABI_VERSION`. A field may move or
   go without the version changing.

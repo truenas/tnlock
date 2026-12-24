@@ -185,6 +185,8 @@ sites! {
     DIR_SPARES = 120, "spare_keep, spare_take: a directory's spare nodes";
     // opens.rs
     LEVEL_TWO_LIMIT = 121, "level_two_limit: a file's grants";
+    // stats.rs
+    PURGE_ORPHAN = 122, "purge_orphan: the context that made a courtesy orphan";
 }
 
 /// One refusal, as a ring holds it.

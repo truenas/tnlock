@@ -1389,14 +1389,14 @@ pub unsafe extern "C" fn tnl_grant_release(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tnl_orphan_expired(ctx: *mut c_void, handle: u64) -> c_int {
+pub unsafe extern "C" fn tnl_orphan_expired(ctx: *mut c_void, handle: u64, life_ms: u32) -> c_int {
     let _window = Window::open();
     let context = ctx!(ctx);
     let engine = eng(context);
     context.tick();
     // The handle stays in the context's list. Once it stops being this
     // process's open, the list skips it and drops it in time (track).
-    engine.orphan_expired(&context.caller, &mut context.scratch, handle)
+    engine.orphan_expired(&context.caller, &mut context.scratch, handle, life_ms)
 }
 
 #[no_mangle]

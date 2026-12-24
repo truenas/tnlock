@@ -186,6 +186,8 @@ pub const EV_RETRY: u32 = 2;
 /// A delete that no closer takes, passed to the context that
 /// tnl_delete_ctx registered (S3.5).
 pub const EV_DELETE: u32 = 3;
+/// The end of a courtesy orphan, for the context that made it (S6.6).
+pub const EV_PURGED: u32 = 4;
 pub const EVF_ACK: u32 = 1;
 pub const EVF_TIMEOUT: u32 = 2;
 

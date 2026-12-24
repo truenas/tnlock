@@ -939,8 +939,10 @@ static void child(int read_fd, int write_fd, const char *path)
 				-ENOSYS;
 			break;
 		case P_ORPHAN_EXPIRED:
+			/* `state` carries the life in milliseconds. */
 			response->rc = api.orphan_expired ?
-				api.orphan_expired(context, command->handle) : -ENOSYS;
+				api.orphan_expired(context, command->handle, command->state) :
+				-ENOSYS;
 			break;
 		case P_GRACE_END:
 			/* `state` carries the kind, and `token` the count. */
@@ -1387,7 +1389,7 @@ int p_break_extend(struct peer *proc, const tnl_fileid *file_id,
 	return call(proc, command, 10000)->rc;
 }
 
-int p_orphan_expired(struct peer *proc, uint64_t handle)
+int p_orphan_expired(struct peer *proc, uint64_t handle, uint32_t life_ms)
 {
 	struct cmd *command;
 
@@ -1395,6 +1397,7 @@ int p_orphan_expired(struct peer *proc, uint64_t handle)
 		return missing("tnl_orphan_expired");
 	command = newcmd(P_ORPHAN_EXPIRED);
 	command->handle = handle;
+	command->state = life_ms;
 	return call(proc, command, 10000)->rc;
 }
 

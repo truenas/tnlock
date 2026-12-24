@@ -55,7 +55,7 @@ extern "C" {
  * The ABI this header describes. The library's SONAME is built from it. A
  * change that breaks a caller raises it (ABI.md).
  */
-#define TNL_ABI_VERSION 1
+#define TNL_ABI_VERSION 2
 
 /** TNL_OK and the protocol outcomes that calls return. */
 enum {
@@ -1419,6 +1419,7 @@ enum {
 	TNL_EV_BREAK = 1,
 	TNL_EV_RETRY = 2,
 	TNL_EV_DELETE = 3,	/**< a delete passed to this context (S3.5) */
+	TNL_EV_PURGED = 4,	/**< the end of a courtesy orphan (S6.6) */
 };
 
 #define TNL_EVF_ACK 0x1u	/**< the break needs an ack */
@@ -1444,6 +1445,11 @@ enum {
  * TNL_EV_DELETE goes to the context that tnl_delete_ctx() registered,
  * with the file to delete and, in `token`, the delete cookie. Take it
  * with tnl_delete_take(), unlink, and end it with tnl_close_finish().
+ *
+ * TNL_EV_PURGED goes to the context that called tnl_orphan_expired(), once
+ * that orphan is purged or expires. It has the orphan's file, its client
+ * and, in `token`, its cookie. The client has lost that open and its
+ * locks. The process's own tnl_purge_orphan() sends none.
  */
 typedef struct tnl_event {
 	uint32_t type;		/**< TNL_EV_* */
@@ -1454,9 +1460,10 @@ typedef struct tnl_event {
 	uint32_t kind;		/**< the grant's protocol in a
 				     TNL_EV_BREAK, TNL_KIND_SMB2 or
 				     TNL_KIND_NFS4 */
-	uint64_t token;		/**< the token of a TNL_EV_RETRY, or the
+	uint64_t token;		/**< the token of a TNL_EV_RETRY, the
 				     delete cookie of a TNL_EV_DELETE
-				     (S3.5) */
+				     (S3.5), or the cookie of the orphan of
+				     a TNL_EV_PURGED */
 	tnl_fileid file;
 	tnl_key client;
 	tnl_key lease;
@@ -1628,16 +1635,21 @@ int tnl_purge_orphan(tnl_ctx *ctx, uint32_t kind, const tnl_key *client,
  * owner data. Any conflict purges it with all its locks, even when the
  * open is persistent. A conflict is an open that its share modes refuse,
  * an operation that would break its grant, or a lock or an I/O check that
- * meets one of its locks. A lock test does not count its locks. Its
- * `durable_ms` counts from this call.
- * When the client comes back, tnl_reconnect() takes it back.
+ * meets one of its locks. A lock test does not count its locks. When the
+ * orphan expires, or anything but this process purges it, `ctx` gets
+ * TNL_EV_PURGED. So `ctx` must go on reading its events.
  *
- * @param handle  A durable NFS4 open of the calling process.
+ * When the client comes back, tnl_reconnect() takes the open back. From
+ * then on an orphan of it lasts `durable_ms` again.
+ *
+ * @param handle   A durable NFS4 open of the calling process.
+ * @param life_ms  How long the orphan lasts from this call, in place of
+ *                 the open's `durable_ms`. 0 means 60000.
  * @return TNL_OK, TNL_NOT_FOUND for no such open of this process,
  *         TNL_INVALID for an open that is not a durable NFS4 one, or
  *         -errno.
  */
-int tnl_orphan_expired(tnl_ctx *ctx, uint64_t handle);
+int tnl_orphan_expired(tnl_ctx *ctx, uint64_t handle, uint32_t life_ms);
 
 /**
  * End the grace period of a server that restarted (S6.7). Until then,

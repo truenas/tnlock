@@ -196,7 +196,7 @@ extern "C" {
     ) -> c_int;
     pub fn tnl_set_tag(ctx: *mut RawCtx, tag: Datum) -> c_int;
     pub fn tnl_purge_orphan(ctx: *mut RawCtx, kind: u32, client: *const Key, cookie: u64) -> c_int;
-    pub fn tnl_orphan_expired(ctx: *mut RawCtx, handle: u64) -> c_int;
+    pub fn tnl_orphan_expired(ctx: *mut RawCtx, handle: u64, life_ms: u32) -> c_int;
     pub fn tnl_grace_end(ctx: *mut RawCtx, kind: u32, purged: *mut u64) -> c_int;
 
     pub fn tnl_forall(

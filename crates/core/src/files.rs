@@ -44,6 +44,17 @@ pub fn orphan_life(durable_ms: u32) -> u32 {
     }
 }
 
+/// How long orphan `open_slot` lasts, in milliseconds. A courtesy orphan
+/// has a life of its own (S6.6), and any other has its open's (S6.3).
+#[inline]
+pub fn open_life(open_slot: &OpenSlot) -> u32 {
+    if open_slot.open_state.load(Relaxed) & OPEN_STATE_COURTESY != 0 {
+        orphan_life(open_slot.io_len.load(Relaxed) as u32)
+    } else {
+        orphan_life(open_slot.durable_ms.load(Relaxed))
+    }
+}
+
 impl<P: Platform> Engine<P> {
     /// Finds a file in its bucket, or 0 if it has no state. Context `log`
     /// counts a refusal (Caller::log).
@@ -284,6 +295,51 @@ impl<P: Platform> Engine<P> {
             lease: grant_slot.lease.get(),
         });
         txn.queue_event(node);
+    }
+
+    /// Queues `event` of file `file` for context (ctx, ctx_gen), to go at the
+    /// commit. It returns false when the waiter table has no node for it, and
+    /// leaves the transaction able to commit.
+    pub fn event_or_drop(
+        &self,
+        txn: &mut Txn<'_, P>,
+        file: u32,
+        ctx: u32,
+        ctx_gen: u32,
+        event: Event,
+    ) -> bool {
+        let failed = txn.failed();
+        let node = txn.alloc(TABLE_WAITER);
+        if node == 0 {
+            txn.set_failed(failed);
+            return false;
+        }
+        let node_slot = self.waiter(node);
+        node_slot.file.store(file, Relaxed);
+        node_slot.prev.store(0, Relaxed);
+        node_slot.next.store(0, Relaxed);
+        node_slot.ctx.store(ctx, Relaxed);
+        node_slot.ctx_gen.store(ctx_gen, Relaxed);
+        node_slot.kind.store(NODE_PENDING, Relaxed);
+        node_slot.event.set(event);
+        txn.queue_event(node);
+        true
+    }
+
+    /// Tells the context that made courtesy orphan `open_slot` of file `file`
+    /// that it ends (S9.3). A full table drops the event (S9.4).
+    #[cold]
+    #[inline(never)]
+    fn courtesy_ends(&self, txn: &mut Txn<'_, P>, file: u32, open_slot: &OpenSlot) {
+        let event = Event {
+            type_: EV_PURGED,
+            token: open_slot.cookie.load(Relaxed),
+            file: self.file(file).id.get(),
+            client: open_slot.client.get(),
+            ..Event::default()
+        };
+        let (ctx, ctx_gen) = (open_slot.ctx.load(Relaxed), open_slot.ctx_gen.load(Relaxed));
+        self.event_or_drop(txn, file, ctx, ctx_gen, event);
     }
 
     // ---- waiters
@@ -895,11 +951,15 @@ impl<P: Platform> Engine<P> {
         }
         let open_slot = self.open_s(open);
         // Only a purge or an expiry removes an orphan (S6.3).
-        txn.count(if open_slot.open_state.load(Relaxed) & OPEN_STATE_ORPHAN != 0 {
-            COUNT_PURGED
+        let open_state = open_slot.open_state.load(Relaxed);
+        if open_state & OPEN_STATE_ORPHAN != 0 {
+            txn.count(COUNT_PURGED);
+            if open_state & OPEN_STATE_COURTESY != 0 {
+                self.courtesy_ends(txn, file, open_slot);
+            }
         } else {
-            COUNT_CLOSES
-        });
+            txn.count(COUNT_CLOSES);
+        }
         if open_slot.flags.load(Relaxed) as u32 & OPEN_DURABLE != 0 {
             scratch.gone_cookies.push((open_slot.client.get(), open_slot.cookie.load(Relaxed)));
             crate::backend::durable_gone(&open_slot.client.get(), open_slot.cookie.load(Relaxed));
@@ -983,7 +1043,7 @@ impl<P: Platform> Engine<P> {
     }
 
     /// Makes open `open` an orphan with its locks (S6.2), or a courtesy orphan
-    /// that any conflict purges (S6.6). Its `durable_ms` counts from `now`.
+    /// that any conflict purges (S6.6). Its life counts from `now`.
     pub fn make_orphan(
         &self,
         txn: &mut Txn<'_, P>,
@@ -1006,7 +1066,7 @@ impl<P: Platform> Engine<P> {
         let file_slot = self.file(file);
         txn.touch(file_slot);
         file_slot.orphan_count.store(file_slot.orphan_count.load(Relaxed) + 1, Relaxed);
-        self.set_deadline(txn, file, now + orphan_life(open_slot.durable_ms.load(Relaxed)) as u64);
+        self.set_deadline(txn, file, now + open_life(open_slot) as u64);
         txn.count(COUNT_ORPHANED);
         crate::backend::durable_orphaned(&open_slot.client.get(), open_slot.cookie.load(Relaxed));
         if let Some((grant, grant_slot)) = self.open_grant(txn.log(), open_slot) {
@@ -1337,8 +1397,7 @@ impl<P: Platform> Engine<P> {
             let open_slot = self.open_s(open);
             let next_open = open_slot.next.load(Relaxed);
             if open_slot.open_state.load(Relaxed) & OPEN_STATE_ORPHAN != 0 {
-                let deadline = open_slot.orphan_since.load(Relaxed)
-                    + orphan_life(open_slot.durable_ms.load(Relaxed)) as u64;
+                let deadline = open_slot.orphan_since.load(Relaxed) + open_life(open_slot) as u64;
                 if now >= deadline {
                     self.close_abandoned(txn, scratch, file, open);
                 } else if next_deadline == 0 || deadline < next_deadline {

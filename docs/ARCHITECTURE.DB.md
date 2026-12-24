@@ -185,7 +185,7 @@ caching (SPEC S3.3, S4.4; MS-FSA 2.1.5.18.1 as Windows applies it; RFC
 | lock_count | locks taken through it |
 | name_lens, names | its path and tag (S11.1), in the slot's second half or in a chain of NAME slots named there. A bit of `name_lens` marks a cut path |
 | opened | the open time in seconds (for listings) |
-| io_offset, io_len | the bytes of an I/O open (S3.7). Another open keeps the break kinds of its hold in `io_offset` (S4.11) |
+| io_offset, io_len | the bytes of an I/O open (S3.7). Another open keeps the break kinds of its hold in `io_offset` (S4.11), and a courtesy orphan its life in `io_len` (S6.6) |
 
 A close that hands over a delete removes the open. The file, not the
 open, stays deleting until `tnl_close_finish()` (S3.5).
@@ -259,8 +259,9 @@ Waiters and events are one node type. As a waiter, a node hangs on a
 file's list. It stands for the retry of a call that got
 `TNL_BREAK_PENDING`, such as an open or a lock, or (new) a watch. When
 it is woken, it becomes a `TNL_EV_RETRY` event on its context's queue,
-without allocating. Breaks and passed deletes (`TNL_EV_DELETE`, S3.5)
-are event nodes too. A wait's hold (S4.11) is a node on the file's list
+without allocating. Breaks, passed deletes (`TNL_EV_DELETE`, S3.5) and
+the ends of courtesy orphans (`TNL_EV_PURGED`, S9.3) are event nodes
+too. A wait's hold (S4.11) is a node on the file's list
 of holds. A spare is a node on a directory's list, kept for the break
 of a lease granted while a change ran (S4.12). A node's states are
 waiter, pending (it waits for its transaction to commit), queued, hold
@@ -305,7 +306,8 @@ and spare.
   grant holds handle caching and is not in a break. Any other open
   closes (SPEC S6.2).
 - Orphan: purged by a conflicting open (SPEC S6.3), expired after
-  `durable_ms`, or reconnected (`tnl_reconnect`). `tnl_purge_orphan()`,
+  `durable_ms` or a courtesy orphan's own life (S6.6), or reconnected
+  (`tnl_reconnect`). `tnl_purge_orphan()`,
   `tnl_fsid_revoke()` and `tnl_grace_end()` purge one too (S11.5, S11.6,
   S6.7). A conflict purges no persistent orphan unless its grant is an
   oplock, or it is a courtesy orphan (S6.6). Instead, if the orphan's

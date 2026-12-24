@@ -316,31 +316,16 @@ impl<P: Platform> Engine<P> {
     }
 
     /// Queues TNL_EV_DELETE of file `file`'s delete for context (ctx,
-    /// ctx_gen), to go at the commit. It returns false when the waiter table
-    /// has no node for it, and leaves the transaction able to commit.
+    /// ctx_gen), as `event_or_drop` does.
     fn queue_delete(&self, txn: &mut Txn<'_, P>, file: u32, ctx: u32, ctx_gen: u32) -> bool {
-        let failed = txn.failed();
-        let node = txn.alloc(TABLE_WAITER);
-        if node == 0 {
-            txn.set_failed(failed);
-            return false;
-        }
         let file_slot = self.file(file);
-        let node_slot = self.waiter(node);
-        node_slot.file.store(file, Relaxed);
-        node_slot.prev.store(0, Relaxed);
-        node_slot.next.store(0, Relaxed);
-        node_slot.ctx.store(ctx, Relaxed);
-        node_slot.ctx_gen.store(ctx_gen, Relaxed);
-        node_slot.kind.store(NODE_PENDING, Relaxed);
-        node_slot.event.set(Event {
+        let event = Event {
             type_: EV_DELETE,
             token: file_slot.delete_cookie.load(Relaxed),
             file: file_slot.id.get(),
             ..Event::default()
-        });
-        txn.queue_event(node);
-        true
+        };
+        self.event_or_drop(txn, file, ctx, ctx_gen, event)
     }
 
     /// File `file`'s last Windows open closed with no closer to take its

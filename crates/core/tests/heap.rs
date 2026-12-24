@@ -265,6 +265,38 @@ fn a_heap_region_runs_the_engine() {
     engine.check().unwrap();
 }
 
+/// Another owner's open purges a courtesy orphan, and the event of its end
+/// waits for the context that made it (S9.3). Miri checks the references that
+/// the purge holds while it takes the event's node.
+#[test]
+fn a_purge_queues_the_end_of_a_courtesy_orphan() {
+    let engine = heap_engine(64, 2);
+    let (server, other) = (attach(&engine, 1), attach(&engine, 2));
+    let mut scratch = Scratch::new();
+    let file = FileId { fsid: 1, ino: 1, ..FileId::default() };
+    // OPEN4_SHARE_ACCESS_READ with WANT_NO_DELEG, and OPEN4_SHARE_DENY_WRITE.
+    // A delegation would outlive the orphan, and the writer would wait for it.
+    let kept = OpenReq {
+        file,
+        client: Key { hi: 1, lo: 0 },
+        cookie: 5,
+        flags: OPEN_DURABLE,
+        ..OpenReq::nfs4(Nfs4Open { share_access: 0x0401, share_deny: 2 })
+    };
+    let mut args = OpenArgs::default();
+    assert_eq!(tnl_core::req::open_args(&kept, &mut args), TNL_OK);
+    let mut opened = OpenRes::default();
+    assert_eq!(engine.open(&server, &mut scratch, &args, &[], &mut opened), TNL_OK);
+    assert_eq!(engine.orphan_expired(&server, &mut scratch, opened.handle, 0), TNL_OK);
+    let write = OpenArgs { file, access: ACC_WRITE_DATA, share: 7, ..OpenArgs::default() };
+    assert_eq!(engine.open(&other, &mut scratch, &write, &[], &mut opened), TNL_OK);
+    let mut queued = [Event::default(); 4];
+    let count = engine.pop_events(server.ctx, server.identity, server.shard, &mut queued);
+    let ends = queued[..count].iter().filter(|e| e.type_ == EV_PURGED && e.token == 5).count();
+    assert_eq!(ends, 1);
+    engine.check().unwrap();
+}
+
 /// A close that removes 480 locks outgrows its context's undo log and goes
 /// on in a log block through `extend` in engine.rs. Under Miri the block
 /// path's length word and entries are then checked too. The close must

@@ -749,7 +749,8 @@ void t_kind_locks(void)
 
 /* S6.6 (RFC 8881 8.4.3): an expired client's open gives way to the first
  * open that its share modes refuse, though it is persistent. If the client
- * takes it back first, it holds as before. */
+ * takes it back first, it holds as before. The server hears of its end, also
+ * when the life it was given runs out. */
 void t_courtesy(void)
 {
 	struct peer *nfs = start(), *smb = start();
@@ -757,6 +758,8 @@ void t_courtesy(void)
 	treq req_write = oreq(2030, TNL_WRITE, SHARE_ALL);
 	tnl_open_res res;
 	tnl_reconnect_res reconnect_res;
+	tnl_event event;
+	tnl_fileid file = fid(2030);
 	tnl_key client = ckey(30);
 	uint64_t handle;
 
@@ -767,15 +770,28 @@ void t_courtesy(void)
 	EQ(p_open_t(nfs, 0, &req, &res), TNL_OK);
 	handle = res.handle;
 	EQ(p_open(smb, 0, &req_write, &res), TNL_SHARING_VIOLATION);
-	EQ(p_orphan_expired(smb, handle), TNL_NOT_FOUND);
-	EQ(p_orphan_expired(nfs, handle), TNL_OK);
+	EQ(p_orphan_expired(smb, handle, 0), TNL_NOT_FOUND);
+	EQ(p_orphan_expired(nfs, handle, 0), TNL_OK);
 	/* The client comes back first and holds the file again. */
 	EQ(p_reconnect(nfs, &client, 30, NULL, &reconnect_res, NULL), TNL_OK);
 	EQ(p_open(smb, 0, &req_write, &res), TNL_SHARING_VIOLATION);
-	EQ(p_orphan_expired(nfs, reconnect_res.handle), TNL_OK);
+	EQ(p_orphan_expired(nfs, reconnect_res.handle, 0), TNL_OK);
 	/* Then another client needs the file first. */
+	EXPECT(!wait_event(nfs, TNL_EV_PURGED, &event, 50), "an end before any conflict");
 	EQ(p_open(smb, 0, &req_write, &res), TNL_OK);
+	EXPECT(wait_event(nfs, TNL_EV_PURGED, &event, 2000), "no event of the purge");
+	EXPECT(same_file(&event.file, &file), "the event names another file");
+	EQ(event.client.hi, client.hi);
+	EQ(event.client.lo, client.lo);
+	EQ(event.token, 30);
 	EQ(p_reconnect(nfs, &client, 30, NULL, &reconnect_res, NULL), TNL_NOT_FOUND);
+
+	/* The open's own durable_ms is a minute. */
+	req.file = fid(2031);
+	EQ(p_open_t(nfs, 0, &req, &res), TNL_OK);
+	EQ(p_orphan_expired(nfs, res.handle, 100), TNL_OK);
+	EXPECT(wait_event(nfs, TNL_EV_PURGED, &event, 5000), "no event of the expiry");
+	EQ(event.file.ino, 2031);
 }
 
 /* S6.7 (RFC 8881 8.4.2.1): the end of grace purges the orphans of the

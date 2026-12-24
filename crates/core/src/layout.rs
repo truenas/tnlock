@@ -792,7 +792,7 @@ pub struct OpenSlot {
     pub cookie: AtomicU64,
     pub lock_count: AtomicU32,
     /// The context that opened or reconnected the open, a home for its grant
-    /// (S4.4).
+    /// (S4.4). For a courtesy orphan, it is the one that made it so (S6.6).
     pub ctx: AtomicU32,
     pub ctx_gen: AtomicU32,
     /// The open time, in seconds since the Unix epoch. The NT access mask
@@ -813,7 +813,8 @@ pub struct OpenSlot {
     /// With OPEN_STATE_IO, the bytes the I/O holds (S3.7). They are set when
     /// the open is made and never change, so touch_open leaves them out, as it
     /// does the names. Another open keeps the TNL_BREAK_* bits of its break
-    /// hold in `io_offset` instead (S4.11), and a change logs it.
+    /// hold in `io_offset` instead (S4.11), and a change logs it. A courtesy
+    /// orphan keeps its life in `io_len`, in ms with 0 for 60000 (S6.6).
     pub io_offset: AtomicU64,
     pub io_len: AtomicU64,
 }

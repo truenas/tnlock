@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
-libtnlock.so.1 libtnlock1 #MINVER#
+libtnlock.so.2 libtnlock2 #MINVER#
 * Build-Depends-Package: libtnlock-dev
  tnl_attach@Base 0.1.0
  tnl_break@Base 0.1.0

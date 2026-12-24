@@ -1512,7 +1512,8 @@ open. An orphan is purged in four cases.
   (S3.4 steps 2 to 4, S4.7, S5.1, S7.6).
 - Its grant loses handle caching at a timeout (S4.6).
 - Its `durable_ms` has passed since tnlock noticed that its owner ended
-  (S1.6). `durable_ms` comes from the open request, and 0 means 60000.
+  (S1.6). `durable_ms` comes from the open request, and 0 means 60000. A
+  courtesy orphan has a life of its own instead (S6.6).
 
 In the second case, MS-SMB2 3.3.4.7 closes a durable open with no
 connection when "The new lease state indicated by the object store does
@@ -1619,8 +1620,8 @@ process that restarts finds its state for each orphan that it left.
 
 When an NFS4 client's lease expires, its server may keep the client's
 state, but a conflicting request must not wait for it (RFC 8881 8.4.3).
-`tnl_orphan_expired(handle)` makes the open an orphan now, as its
-owner's end would (S6.2), whatever its grant.
+`tnl_orphan_expired(handle, life_ms)` makes the open an orphan now, as
+its owner's end would (S6.2), whatever its grant.
 
 A courtesy orphan gives way to every conflict, even when it is the
 orphan of a persistent open. An open that its share modes refuse (S3.4
@@ -1629,10 +1630,18 @@ lock or an I/O check that meets one of its locks (S7.3, S7.8) purge it
 with all its locks, as RFC 8881 8.4.3 revokes every lock of a stateid. A
 lock test does not count its locks (S7.7).
 
-Its `durable_ms` counts from the call. When the client comes back,
-`tnl_reconnect()` takes the open back (S6.4). Only a durable NFS4 open
-of the caller's process can become a courtesy orphan. Another open gives
-`TNL_INVALID`, and a handle that names no open gives `TNL_NOT_FOUND`.
+The orphan expires `life_ms` after the call, where 0 means 60000. The
+open's `durable_ms` covers a restart of the server, which takes minutes,
+but a server may keep a client that went quiet for days. When the client
+comes back, `tnl_reconnect()` takes the open back (S6.4), and
+`durable_ms` is the open's life again.
+
+The context that makes the call gets `TNL_EV_PURGED` when the orphan is
+purged or expires (S9.3).
+
+Only a durable NFS4 open of the caller's process can become a courtesy
+orphan. Another open gives `TNL_INVALID`, and a handle that names no
+open gives `TNL_NOT_FOUND`.
 
 ### S6.7 Grace
 
@@ -1912,13 +1921,23 @@ a close with no closer, of an orphan or of an ending owner's open, would
 hand a delete over (S3.5). Its `file` is the file to delete, and its
 `token` is the delete cookie.
 
+`TNL_EV_PURGED` goes to the context that made an open a courtesy orphan
+(S6.6), when that orphan is purged or expires (S6.3). Its `file` and
+`client` are the orphan's, and its `token` is the orphan's cookie. So
+the server learns at once that a client it kept has lost state, and it
+can let go of the file. A `tnl_purge_orphan()` by the same process sends
+no such event, since that process knows of its own purge.
+
 ### S9.4 No lost events
 
-No event is lost while its context lives, with two exceptions.
+No event is lost while its context lives, with three exceptions.
 
 - A close with no closer must end. So when the region's event table is
   full, it drops the `TNL_EV_BREAK` of a recall grant that its delete
   hand-over takes away (S3.5).
+- A purge must go on too. So a full event table drops the
+  `TNL_EV_PURGED` of the orphan. The server then learns that the orphan
+  is gone when `tnl_reconnect()` does not find it.
 - A later `TNL_EV_BREAK` of the same grant replaces in place a
   `TNL_EV_BREAK` that the context has not read yet. The later event
   carries the current from, to, epoch and flags.
@@ -1928,7 +1947,9 @@ a new grant of that key replaces the unread break of the grant before
 it. Only a break to the same context replaces one. A break sent to a new
 home (S4.4, S6.4) leaves the old home's unread event as it is. A context
 that does not read its events then holds at most one break event per
-grant, and it cannot fill the region's event table.
+grant, so breaks cannot fill the region's event table. A context that
+makes courtesy orphans must read its events, since each one that is
+purged or expires adds an event.
 
 Events for an owner that ended are dropped.
 

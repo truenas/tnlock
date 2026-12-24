@@ -293,6 +293,17 @@ impl<P: Platform> Engine<P> {
                 Ok(locked) => locked,
                 Err(status) => return status,
             };
+        // S9.3: a process gets no event for a courtesy orphan that it purges
+        // itself. So the orphan ends as any other orphan does.
+        let open_slot = self.open_s(open);
+        let (ctx, ctx_gen) = (open_slot.ctx.load(Relaxed), open_slot.ctx_gen.load(Relaxed));
+        if self.ctx_valid(txn.log(), site::PURGE_ORPHAN, ctx, ctx_gen)
+            && self.ctx_s(ctx).proc_.load(Relaxed) == caller.proc_
+        {
+            txn.touch_open(open_slot);
+            let open_state = open_slot.open_state.load(Relaxed);
+            open_slot.open_state.store(open_state & !OPEN_STATE_COURTESY, Relaxed);
+        }
         self.close_abandoned(&mut txn, scratch, file, open);
         self.maybe_drop_file(&mut txn, file);
         self.end_txn(txn, caller, scratch, TNL_OK)
