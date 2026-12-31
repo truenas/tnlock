@@ -696,7 +696,15 @@ pub struct FileSlot {
     /// generation.
     pub holder: AtomicU32,
     pub holder_gen: AtomicU32,
-    pub _pad: [u32; 3],
+    pub _pad: [u32; 2],
+    /// 1 while no grant of the file has caching and the file has no wait
+    /// holds (S4.11), so that a break without a hold would change nothing
+    /// (S4.7). `tnl_break` reads it without the lock (`Engine::break_fast`).
+    /// A grant that gets caching and a wait's hold set it to 0 at once
+    /// (`Engine::unquiet`). Only a locked break without a hold sets it to 1
+    /// (`Engine::mark_quiet`). It is outside undo images, so a rollback
+    /// leaves it, and 0 sends a break to the lock.
+    pub quiet: AtomicU32,
     /// The first of the NODE_SPARE nodes kept for the breaks of this
     /// directory's leases with GRANT_FLAG_SPARE, linked by `next` and
     /// `prev` (S4.12). It is outside undo images, so a change logs it.
@@ -885,6 +893,10 @@ pub const GRANT_FLAG_SPARE: u32 = 64;
 /// its key takes the home, and a break looks for a live open's context
 /// first.
 pub const GRANT_FLAG_HOME_NO_OPEN: u32 = 128;
+/// The state that a break in progress began from, which an ack that starts
+/// the break again keeps (S4.5, S4.9). It is 0 outside a break.
+pub const GRANT_FROM_SHIFT: u32 = 8;
+pub const GRANT_FROM_MASK: u32 = 7 << GRANT_FROM_SHIFT;
 
 #[repr(C, align(64))]
 pub struct GrantSlot {
@@ -2094,6 +2106,11 @@ const _: () = assert!(
 const _: () = assert!(
     std::mem::offset_of!(FileSlot, bucket) == 92
         && std::mem::offset_of!(FileSlot, recall_count) == 144
+);
+// A rollback must not bring back a 1 in `quiet` (Engine::mark_quiet).
+const _: () = assert!(
+    std::mem::offset_of!(FileSlot, quiet) == 184
+        && std::mem::offset_of!(FileSlot, quiet) >= <FileSlot as Journalled>::END
 );
 const _: () = assert!(
     std::mem::offset_of!(FileSlot, delete_cookie) == 136

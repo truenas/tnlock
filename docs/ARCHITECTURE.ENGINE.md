@@ -72,8 +72,9 @@ never replaces the rules.
   (`Platform::hook_entry`) sits beside it (R2.1). Words that a rollback
   leaves alone change outside the log, so they pass no hook. They are
   hints and counts, such as the I/O check's lock count (`header.aux`), a
-  grant's link to its unread break (`GrantSlot::unread`) and the counts
-  of directory changes (`Stripe::dir_change_count`).
+  file's quiet word (`FileSlot::quiet`), a grant's link to its unread
+  break (`GrantSlot::unread`) and the counts of directory changes
+  (`Stripe::dir_change_count`).
 - The operation boundaries are the hook's begin, commit and abort
   (R2.3). `Engine::begin` opens a transaction, and the hook sees its
   start at the first entry (`Txn::start`). The commit (`Txn::done`,

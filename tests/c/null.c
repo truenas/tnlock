@@ -204,6 +204,11 @@ API int tnl_token_wait(tnl_ctx *ctx, uint64_t token, uint32_t *ms)
 		*ms = 0;
 	return TNL_NOT_FOUND;
 }
+API int tnl_wait_cancel(tnl_ctx *ctx, const tnl_fileid *file)
+{
+	(void)ctx; (void)file;
+	return TNL_NOT_FOUND;
+}
 API int tnl_lock(tnl_ctx *ctx, const tnl_lock_req *req, uint64_t *token,
 	     tnl_lock_req *conflict)
 {

@@ -173,6 +173,37 @@ void t_open_once(void)
 	api.detach(ctx);
 }
 
+/* S4.1: a lease with the key of an oplock on the file would share the
+ * oplock and never break it, so it is refused and records nothing. So is
+ * an oplock with the key of a lease. */
+void t_lease_oplock_key(void)
+{
+	struct peer *peer_a = start();
+	tnl_open_req req;
+	tnl_open_res res;
+	tnl_fileid file = fid(2013);
+	tnl_file_info file_info;
+
+	if (peer_a == NULL)
+		return;
+	req = smb2(2013, TNL_ACC_READ_DATA, SHARE_ALL, OPLOCK_BATCH, 7, 0);
+	EQ(p_open_t(peer_a, 0, &req, &res), TNL_OK);
+	req = smb2(2013, TNL_ACC_READ_DATA, SHARE_ALL, OPLOCK_LEASE, 7,
+		   TNL_CACHE_READ | TNL_CACHE_WRITE | TNL_CACHE_HANDLE);
+	EQ(p_open_t(peer_a, 0, &req, &res), TNL_INVALID);
+	EQ(res.handle, 0);
+	EQ(p_file_info(peer_a, &file, &file_info), TNL_OK);
+	EQ(file_info.opens, 1);
+	req = smb2(2014, TNL_ACC_READ_DATA, SHARE_ALL, OPLOCK_LEASE, 7,
+		   TNL_CACHE_READ);
+	EQ(p_open_t(peer_a, 0, &req, &res), TNL_OK);
+	req = smb2(2014, TNL_ACC_READ_DATA, SHARE_ALL, OPLOCK_II, 7, 0);
+	EQ(p_open_t(peer_a, 0, &req, &res), TNL_INVALID);
+	file = fid(2014);
+	EQ(p_file_info(peer_a, &file, &file_info), TNL_OK);
+	EQ(file_info.opens, 1);
+}
+
 /* S3.0: each kind refuses what it does not allow, and a refused open
  * records nothing. */
 void t_kind_invalid(void)

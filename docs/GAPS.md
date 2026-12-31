@@ -93,6 +93,28 @@ Protocol rules a server cannot get from the library yet:
   READ_ATTRIBUTES, WRITE_ATTRIBUTES and SYNCHRONIZE (S4.4), where MS-FSA
   2.1.5.18 and 2.1.5.18.1 count every open of the stream.
   A limit.
+- An ack of read and handle caching to a lease whose break target fell
+  to none breaks the lease to read caching, and the ack of that breaks
+  it to none, while the waiters wait on (S4.5, S4.9). The case
+  (READ_CACHING|WRITE_CACHING|HANDLE_CACHING|EXCLUSIVE|
+  BREAK_TO_NO_CACHING) of MS-FSA 2.1.5.19 grants read and handle
+  caching there and releases the waiters, which 2.1.4.12.1 resumes.
+  Windows servers send these breaks.
+- A non-persistent orphan whose lease break times out is purged (S6.3).
+  MS-SMB2 3.3.6.5 sets the lease to NONE and closes no open, and 3.3.6.2
+  keeps the open until its timer.
+  Deferred.
+- A break of a lease whose opens are all orphans and whose home ended
+  reaches another context of the lease's client only when that context
+  makes the call that breaks it (S4.4, S6.3). MS-SMB2 3.3.4.7 sends it
+  on any connection of the ClientGuid. Otherwise a non-persistent
+  orphan of the lease is purged, as when the send fails.
+  A limit: tnlock keeps no table of a client's contexts.
+- A non-persistent orphan whose lease break no context can take is
+  purged at once (S3.4 step 3, S6.3). MS-SMB2 3.3.4.7 completes that
+  break with NONE and closes no open, so MS-FSA 2.1.5.18.1 refuses write
+  caching to the next open while the orphan stays.
+  Windows servers close the open.
 - `tnl_name_key` folds case but not Unicode normalization. On a dataset
   with ZFS `normalization` set, two spellings of one name get two keys,
   so an open of one does not wait for a create of the other (S3.8; RFC

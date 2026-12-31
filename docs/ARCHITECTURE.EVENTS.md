@@ -95,10 +95,12 @@ the end of a directory change sends (SPEC S4.12).
   the file goes away, and when a name's reservation ends (S3.8). So an
   open's waiter can wake for a lock, and a lock's waiter for an open.
   Spurious retries are allowed (SPEC S9.3).
+- `tnl_wait_cancel(file)` removes the calling context's waiters of the
+  file, and their holds (SPEC S4.9, S4.11). A server calls it for a
+  request that it never retries, such as a cancelled blocking lock or a
+  cancelled deferred open.
 - Proposed: `tnl_watch(file)` adds a waiter that wakes at the next
-  change of the file's state. `tnl_wait_cancel(token)` removes a waiter
-  of any kind, such as a cancelled blocking lock or a dropped deferred
-  open.
+  change of the file's state.
 
 ## 4. Delivery
 

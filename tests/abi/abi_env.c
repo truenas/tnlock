@@ -187,6 +187,7 @@ void api_load(const char *lib)
 	LOAD(grant_release, "tnl_grant_release");
 	LOAD(lock_test_file, "tnl_lock_test_file");
 	LOAD(reconnect, "tnl_reconnect");
+	LOAD(wait_cancel, "tnl_wait_cancel");
 	LOAD(lock, "tnl_lock");
 	LOAD(unlock, "tnl_unlock");
 	LOAD(lock_test, "tnl_lock_test");

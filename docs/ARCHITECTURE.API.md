@@ -15,7 +15,7 @@ is agreed. There is no compatibility to keep.
 |---|---|
 | Life cycle | `tnl_serve`, `tnl_attach`, `tnl_detach`, `tnl_name`, `tnl_info` |
 | Opens | `tnl_open`, `tnl_open_upgrade`, `tnl_open_downgrade`, `tnl_name_key`, `tnl_create_begin`, `tnl_create_end`, `tnl_dir_change`, `tnl_dir_change_end`, `tnl_dir_deleg`, `tnl_open_below`, `tnl_open_below_end`, `tnl_path_moving`, `tnl_close`, `tnl_close_flags`, `tnl_close_finish`, `tnl_delete_ctx`, `tnl_delete_take`, `tnl_set_delete`, `tnl_reconnect`, `tnl_orphan_get`, `tnl_orphan_expired`, `tnl_grace_end`, `tnl_file_info_get` |
-| Grants | `tnl_break_ack`, `tnl_break`, `tnl_break_read`, `tnl_break_end`, `tnl_grant_release`, `tnl_break_extend`, `tnl_token_wait` |
+| Grants | `tnl_break_ack`, `tnl_break`, `tnl_break_read`, `tnl_break_end`, `tnl_grant_release`, `tnl_break_extend`, `tnl_token_wait`, `tnl_wait_cancel` |
 | Byte-range locks | `tnl_lock`, `tnl_unlock`, `tnl_lock_test`, `tnl_lock_test_file`, `tnl_io_check` |
 | Files | `tnl_fileid` (`fsid`, `ino`, `gen`, `pad`, `stream`), `tnl_stream_hash` |
 | Records | `tnl_rec_put`, `tnl_rec_get`, `tnl_rec_del`, and the same with `_file` for records keyed by a file |
@@ -58,7 +58,8 @@ protocol constant, because each server has its own. A lock says its
 kind the same way, `TNL_LOCK_WINDOWS` or `TNL_LOCK_POSIX` (S7.1). The
 kind of the open that an I/O check goes through decides which locks
 bind it (S7.8). `tnl_break()` names what the operation changes: data, a
-name, the security, or other attributes (S4.7).
+name, the security, or other attributes (S4.7). With `TNL_BREAK_NO_HOLD`
+it makes no hold (S4.7).
 
 The translation from each protocol's terms is in tnlock
 (`crates/core/src/req.rs`), with its tests (`crates/core/tests/req.rs`,
@@ -122,11 +123,11 @@ among the common flags:
 | `int tnl_file_info_get(ctx, file, uint64_t name, info)` | adds delete pending of `name`, the union of grant states, access and share. The count of open streams is built (`stream_opens`, S2.2). |
 | `int tnl_grant_get(ctx, file, client, lease, info)` | state, epoch, break target |
 | `int tnl_watch(ctx, file, uint64_t *token)` | `TNL_EV_RETRY` at the next change of the file |
-| `int tnl_wait_cancel(ctx, token)` | drop any waiter |
 
 Built already from this proposal: the owner's and the open's tags
 (`tnl_set_tag`, `tnl_open_set_tag`), the purge of an orphan
-(`tnl_purge_orphan`), the setter's path in the result of the last close
+(`tnl_purge_orphan`), the end of a context's waits on a file
+(`tnl_wait_cancel`, S4.9), the setter's path in the result of the last close
 (S3.5), and listings whose callback may call tnlock. So is
 the I/O check that binds NFS4 I/O by Windows locks only, which the
 open's kind decides (S7.8). So is the I/O open (`TNL_OPEN_IO`, S3.7),

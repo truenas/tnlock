@@ -408,7 +408,8 @@ void tnl_detach(tnl_ctx *ctx);
  * of MS-SMB2 3.3.5.9.11 (S4.4). An oplock needs a `key` of this open
  * alone, such as its persistent file id. It breaks by MS-FSA's oplock
  * rules (S4.3). If its key already has a grant on the file, held by
- * another open, the open gets TNL_INVALID (S4.1). With TNL_OPEN_ALLOC,
+ * another open, the open gets TNL_INVALID (S4.1). So does a lease whose
+ * key is the key of an oplock on the file. With TNL_OPEN_ALLOC,
  * `alloc_size` is the stream's AllocationSize as the create leaves it.
  * Then a lock at or beyond it keeps no shared grant away (S4.4). A CREATE
  * with the SMB3 POSIX create context passes TNL_OPEN_POSIX (POSIX-FSA
@@ -741,6 +742,16 @@ int tnl_close(tnl_ctx *ctx, uint64_t handle, tnl_close_res *res);
 /** A tnl_close_flags() flag: the directory that the handle opened is not
  * empty, so the close sets no delete pending (S3.5; MS-FSA 2.1.5.5). */
 #define TNL_CLOSE_NOT_EMPTY 0x4u
+/** A tnl_close_flags() flag: the open's connection is gone, and its
+ * process lives on. A durable open becomes an orphan as at its owner's
+ * end (S6.2; MS-SMB2 3.3.7.1). */
+#define TNL_CLOSE_ORPHAN 0x8u
+/** A tnl_close_flags() flag: the open's session logged off. A durable open
+ * becomes an orphan whatever its grant (S6.2; MS-SMB2 3.3.5.6). */
+#define TNL_CLOSE_ORPHAN_ANY 0x10u
+/** A tnl_close_res flag: the open became an orphan, and it did not close
+ * (S6.2). */
+#define TNL_CLOSE_ORPHANED 0x20u
 
 /**
  * Close a handle as tnl_close() does, with flags. With
@@ -749,12 +760,21 @@ int tnl_close(tnl_ctx *ctx, uint64_t handle, tnl_close_res *res);
  * TNL_OPEN_DELETE_ON_CLOSE does not make it delete pending (S3.5). A
  * delete pending that another open set stays.
  *
+ * With TNL_CLOSE_ORPHAN or TNL_CLOSE_ORPHAN_ANY, a durable open can become
+ * an orphan while the calling process lives on (S6.2). The result then
+ * has TNL_CLOSE_ORPHANED, and the open's durable_ms counts from the call.
+ * The orphan keeps its locks, and tnl_reconnect() takes it back (S6.4).
+ * Any other open closes as with tnl_close(), and TNL_CLOSE_NOT_EMPTY then
+ * applies. A library that knows neither flag gives TNL_INVALID and leaves
+ * the handle open.
+ *
  * @param handle  A handle from tnl_open() or tnl_reconnect().
- * @param flags   0 or TNL_CLOSE_NOT_EMPTY.
+ * @param flags   0, or TNL_CLOSE_NOT_EMPTY, TNL_CLOSE_ORPHAN and
+ *                TNL_CLOSE_ORPHAN_ANY, with at most one of the last two.
  * @param res     May be NULL. See tnl_close_res.
- * @return As tnl_close(), and TNL_INVALID for another flag, or for
- *         TNL_CLOSE_NOT_EMPTY on an open that is not of a directory's
- *         stream 0 made with TNL_OPEN_DIR.
+ * @return As tnl_close(), and TNL_INVALID for another flag, for both
+ *         orphan flags, or for TNL_CLOSE_NOT_EMPTY on an open that is not
+ *         of a directory's stream 0 made with TNL_OPEN_DIR.
  */
 int tnl_close_flags(tnl_ctx *ctx, uint64_t handle, uint32_t flags,
 		    tnl_close_res *res);
@@ -871,6 +891,12 @@ int tnl_break_ack(tnl_ctx *ctx, const tnl_fileid *file, uint32_t kind,
 #define TNL_BREAK_ATTR	   0x4u	/**< attribute and time changes */
 #define TNL_BREAK_SECURITY 0x8u	/**< an ACL, owner, mode or security
 				     descriptor change */
+/**
+ * A tnl_break() flag beside the bits above. The call then holds nothing
+ * (S4.7, S4.11), and needs no tnl_break_end(). The holds of earlier breaks
+ * through the handle stay.
+ */
+#define TNL_BREAK_NO_HOLD  0x100u
 
 /**
  * Break other keys' grants before an operation on `handle` (S4.7). On
@@ -881,17 +907,17 @@ int tnl_break_ack(tnl_ctx *ctx, const tnl_fileid *file, uint32_t kind,
  * that client's delegation stays. RFC 8881 18.30.4 has a SETATTR recall
  * only other clients' delegations. The breaks hold until tnl_break_end()
  * or the handle's close, so no grant that the change would break again
- * comes back first (S4.11).
+ * comes back first (S4.11). With TNL_BREAK_NO_HOLD they hold nothing.
  *
  * @param handle  Any open of the calling process but an I/O open, which
  *                breaks as it opens (S3.7).
- * @param what    TNL_BREAK_* bits, not 0.
+ * @param what    TNL_BREAK_* bits, at least one of them a change.
  * @param token   A retry token, or NULL. The wait is the same either way.
  * @return TNL_OK, TNL_BREAK_PENDING, TNL_UNAVAILABLE for a persistent
  *         orphan's grant other than an oplock or a lease with read, write
  *         and handle caching, or for a kept delegation (S4.7),
- *         TNL_NOT_FOUND, TNL_INVALID for a `what` of 0, an unknown bit or
- *         an I/O open, or -errno.
+ *         TNL_NOT_FOUND, TNL_INVALID for a `what` with no change, an
+ *         unknown bit or an I/O open, or -errno.
  */
 int tnl_break(tnl_ctx *ctx, uint64_t handle, uint32_t what, uint64_t *token);
 
@@ -1037,6 +1063,24 @@ int tnl_open_below_end(tnl_ctx *ctx);
  */
 int tnl_token_wait(tnl_ctx *ctx, uint64_t token, uint32_t *ms);
 
+/**
+ * End the calling context's waits on a file, for a request that will not
+ * be retried (S4.9). The client cancelled it (MS-SMB2 3.3.5.16), or its
+ * connection went (MS-SMB2 3.3.7.1). The context gets no TNL_EV_RETRY for
+ * those waits after the call, though one queued before it may still come.
+ * Their hold ends (S4.11). The breaks that the request started go on, as
+ * MS-FSA 2.1.5.20 undoes none of them. The waits of a context on a file
+ * share one token, so a server with another request of the context
+ * waiting on the file retries that request after the call. A library
+ * without the call has no symbol of this name.
+ *
+ * @param file  The file of the requests that waited.
+ * @return TNL_OK, TNL_NOT_FOUND when the context had no wait and no wait
+ *         hold on the file, TNL_INVALID for a `file` whose pad is not 0, or
+ *         -errno.
+ */
+int tnl_wait_cancel(tnl_ctx *ctx, const tnl_fileid *file);
+
 /** tnl_break() with TNL_BREAK_DATA, returning as it does. */
 int tnl_break_read(tnl_ctx *ctx, uint64_t handle, uint64_t *token);
 
@@ -1121,7 +1165,9 @@ typedef struct tnl_reconnect_res {
  *                        orphan's blob comes when `res->blob` is not NULL,
  *                        and its owner data when `res->owner_data` is not
  *                        NULL.
- * @return TNL_OK, TNL_NOT_FOUND when no such orphan is left, TNL_EXISTS
+ * @return TNL_OK, TNL_NOT_FOUND when no such orphan is left, or for an
+ *         SMB2 orphan that is not persistent and whose grant lacks handle
+ *         caching (MS-SMB2 3.3.5.9.7), TNL_EXISTS
  *         when the cookie names a live open, TNL_TOO_BIG when
  *         `res->blob` or `res->owner_data` is too small
  *         (`res->blob_len` and `res->owner_len` then hold the sizes

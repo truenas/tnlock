@@ -714,9 +714,12 @@ fn an_orphan_stays_through_a_break_that_keeps_handle_caching() {
         assert_eq!(open(engine, &mut owner_a, &req).1.granted, CACHE_ALL);
     }
     engine.reap_owner(&owner_b.caller, owner_a.caller.proc_, owner_a.caller.proc_gen, true);
+    // The reader has the lease's client key, so its context can take the
+    // break (S4.4). Without it, the lease would go to 0 at once.
+    let reader = |ino| OpenArgs { client: keys(1).0, ..oreq(ino, TNL_READ, SHARE_ALL) };
     // A read open takes write caching from the lease and leaves it handle
     // caching. The orphan stays, and the open waits for the break.
-    let (status, res) = open(engine, &mut owner_b, &oreq(42, TNL_READ, SHARE_ALL));
+    let (status, res) = open(engine, &mut owner_b, &reader(42));
     assert_eq!(status, TNL_BREAK_PENDING);
     assert_eq!(info(engine, &mut owner_b, 42).unwrap().orphans, 1);
     assert_eq!(
@@ -741,11 +744,11 @@ fn an_orphan_stays_through_a_break_that_keeps_handle_caching() {
     assert_eq!(breaks(engine, &owner_a2), vec![(CACHE_ALL, CACHE_READ_HANDLE, EVF_ACK, 2)]);
     assert_eq!(ack(engine, &mut owner_a2, 42, 1, CACHE_READ_HANDLE), TNL_OK);
     assert_eq!(retries(engine, &owner_b), vec![res.token]);
-    assert_eq!(open(engine, &mut owner_b, &oreq(42, TNL_READ, SHARE_ALL)).0, TNL_OK);
+    assert_eq!(open(engine, &mut owner_b, &reader(42)).0, TNL_OK);
     // With no reconnect the break times out at 0, which purges the orphan.
-    assert_eq!(open(engine, &mut owner_b, &oreq(43, TNL_READ, SHARE_ALL)).0, TNL_BREAK_PENDING);
+    assert_eq!(open(engine, &mut owner_b, &reader(43)).0, TNL_BREAK_PENDING);
     advance(engine, 260);
-    assert_eq!(open(engine, &mut owner_b, &oreq(43, TNL_READ, SHARE_ALL)).0, TNL_OK);
+    assert_eq!(open(engine, &mut owner_b, &reader(43)).0, TNL_OK);
     assert_eq!(info(engine, &mut owner_b, 43).unwrap().orphans, 0);
     engine.check().unwrap();
 }

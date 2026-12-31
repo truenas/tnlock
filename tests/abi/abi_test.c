@@ -854,7 +854,7 @@ static int t_close_not_empty(void)
 	req.cookie = 41;
 	req.flags = TNL_OPEN_DELETE_ON_CLOSE | TNL_OPEN_DIR;
 	OK(lopen(ctx, &req, &handle));
-	EQ(api.close_flags(ctx, handle, 0x8, &close_res), TNL_INVALID);
+	EQ(api.close_flags(ctx, handle, 0x80000000u, &close_res), TNL_INVALID);
 	OK(api.close_flags(ctx, handle, TNL_CLOSE_NOT_EMPTY, &close_res));
 	EQ(close_res.flags, 0);
 	EQ(api.file_info(ctx, &dir, &info), TNL_NOT_FOUND);
@@ -867,6 +867,50 @@ static int t_close_not_empty(void)
 	EQ(close_res.flags & TNL_CLOSE_DELETE, TNL_CLOSE_DELETE);
 	EQ(close_res.delete_cookie, 42);
 	OK(api.close_finish(ctx, &file, 42));
+	return 0;
+}
+
+/* S6.2 (MS-SMB2 3.3.7.1), S4.9: tnl_close_flags() makes a durable open an
+ * orphan while its process goes on, and its result says so. Both orphan
+ * flags at once give TNL_INVALID, and the handle stays open.
+ * tnl_wait_cancel() ends the caller's wait on a file, and gives
+ * TNL_NOT_FOUND when there is none. */
+static int t_close_orphan(void)
+{
+	tnl_fileid file = FILE_ID(115, 5), other = FILE_ID(115, 6);
+	tnl_key client = KEY(11, 0);
+	tnl_close_res close_res = { 0 };
+	tnl_reconnect_res reconnect_res;
+	struct areq req;
+	tnl_open_res res;
+	tnl_file_info info;
+	struct peer remote;
+	tnl_ctx *ctx;
+
+	OK(L_attach(&ctx));
+	req = lease_req(file, TNL_READ, SHARE_ALL, 11, 1, CACHE_READ_HANDLE);
+	req.flags = TNL_OPEN_DURABLE;
+	req.cookie = 43;
+	OK(a_open(ctx, &req, &res));
+	EQ(api.close_flags(ctx, res.handle, TNL_CLOSE_ORPHAN | TNL_CLOSE_ORPHAN_ANY, &close_res),
+	   TNL_INVALID);
+	OK(api.close_flags(ctx, res.handle, TNL_CLOSE_ORPHAN, &close_res));
+	EQ(close_res.flags, TNL_CLOSE_ORPHANED);
+	OK(api.file_info(ctx, &file, &info));
+	EQ(info.orphans, 1);
+	memset(&reconnect_res, 0, sizeof(reconnect_res));
+	OK(any_reconnect(ctx, &client, 43, &reconnect_res));
+	EQ(reconnect_res.granted, CACHE_READ_HANDLE);
+	OK(api.close(ctx, reconnect_res.handle, NULL));
+	OK(peer_start(&remote));
+	req = lease_req(other, TNL_READ | TNL_WRITE, SHARE_ALL, 12, 1, CACHE_ALL);
+	OK(p_open(&remote, 0, &req, &res));
+	req = open_req(other, TNL_READ, SHARE_ALL);
+	EQ(a_open(ctx, &req, &res), TNL_BREAK_PENDING);
+	OK(api.wait_cancel(ctx, &other));
+	EQ(api.wait_cancel(ctx, &other), TNL_NOT_FOUND);
+	other.pad = 1;
+	EQ(api.wait_cancel(ctx, &other), TNL_INVALID);
 	return 0;
 }
 

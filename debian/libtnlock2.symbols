@@ -66,3 +66,4 @@ libtnlock.so.2 libtnlock2 #MINVER#
  tnl_stream_hash@Base 0.1.0
  tnl_token_wait@Base 0.1.0
  tnl_unlock@Base 0.1.0
+ tnl_wait_cancel@Base 0.1.0

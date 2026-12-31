@@ -46,17 +46,17 @@ S4 Caching grants
 
 | Rule | Protocol sections | Verdict |
 |---|---|---|
-| S4.1 | SMB2 3.3.1.4 (ClientLeaseId), 3.3.1.11; FSA 2.1.4.12.2; RFC 10.2 | matches |
+| S4.1 | SMB2 3.3.1.4 (ClientLeaseId), 3.3.1.11, 3.3.5.9.8; FSA 2.1.4.12.2; RFC 10.2 | matches |
 | S4.2 | SMB2 3.3.1.12, 2.2.13.2.8; FSA 2.1.5.18 | matches |
 | S4.3 | FSA 2.1.4.12; SMB2 3.3.1.4, 3.3.4.7; RFC 18.16.4, 10.4.4 | matches |
-| S4.4 | SMB2 3.3.5.9, 3.3.5.9.8, 3.3.5.9.11, 3.3.1.4, 3.3.4.7; FSA 2.1.5.18, 2.1.5.18.1, 2.1.5.18.2; RFC 10.4, 18.16.3 | deviates (GAPS.md) |
-| S4.5 | SMB2 3.3.5.22.2; FSA 2.1.5.19, 2.1.5.15.3 | matches |
+| S4.4 | SMB2 3.3.5.9, 3.3.5.9.8, 3.3.5.9.11, 3.3.1.4, 3.3.4.7; FSA 2.1.4.13, 2.1.5.18, 2.1.5.18.1, 2.1.5.18.2; RFC 10.4, 18.16.3 | deviates (GAPS.md) |
+| S4.5 | SMB2 3.3.5.22.2, 3.3.4.7 (<249>); FSA 2.1.5.19, 2.1.5.15.3 | deviates (GAPS.md) |
 | S4.6 | SMB2 3.3.6.5, 3.3.6.1, <247>, <248>; RFC 10.2, 10.4.5 | matches |
 | S4.7 | FSA 2.1.4.12 (WRITE, BreakToNone), 2.1.4.12.2; SMB2 3.3.1.4, 3.3.4.7; RFC 18.32.4 | matches |
 | S4.8 | FSA 2.1.4.12 (CLOSE); SMB2 3.3.4.17; RFC 10.4, 10.4.4 | matches |
-| S4.9 | FSA 2.1.4.12 (AcknowledgeRequired, NeedToWait); SMB2 3.3.1.4; RFC 10.2 | matches |
+| S4.9 | FSA 2.1.4.12 (AcknowledgeRequired, NeedToWait), 2.1.5.19, 2.1.5.20; SMB2 3.3.1.4, 3.3.5.16, 3.3.7.1; RFC 10.2 | matches |
 | S4.10 | RFC 18.6, 18.16.3, 10.4.4; SMB2 3.3.1.4 | matches |
-| S4.11 | FSA 2.1.4.12, 2.1.4.12.1; RFC 18.9.4, 18.30.4 | matches |
+| S4.11 | FSA 2.1.4.12, 2.1.4.12.1, 2.1.5.20; RFC 18.9.4, 18.30.4 | matches |
 | S4.12 | SMB2 3.3.1.4; FSA 2.1.4.12 note 42, 2.1.4.12.2; RFC 10.9.2 | matches |
 | S4.13 | RFC 10.4, 10.9.2, 18.39, 18.39.3 | matches |
 
@@ -73,8 +73,8 @@ S6 Durable opens and orphans
 | Rule | Protocol sections | Verdict |
 |---|---|---|
 | S6.1 | SMB2 3.3.5.9 (DurableFileId), 3.3.5.9.10 (CreateGuid) | extension |
-| S6.2 | SMB2 3.3.7.1, 3.3.4.7, 3.3.6.5 | matches |
-| S6.3 | SMB2 3.3.4.6, 3.3.4.7, 3.3.4.17, 3.3.5.9.7, 3.3.6.2; FSA 2.1.5.1.2, 2.1.5.5 phase 1 | matches |
+| S6.2 | SMB2 3.3.5.6, 3.3.7.1, 3.3.4.7, 3.3.6.2, 3.3.6.5 | matches |
+| S6.3 | SMB2 3.3.4.6, 3.3.4.7, 3.3.4.17, 3.3.5.9.7, 3.3.6.2, 3.3.6.5; FSA 2.1.5.1.2, 2.1.5.5 phase 1, 2.1.5.18.1 | deviates (GAPS.md) |
 | S6.4 | SMB2 3.3.4.7, 3.3.5.9.7, 3.3.5.9.12 | matches; unclear |
 | S6.5 | none | extension |
 | S6.6 | RFC 8.4.3 | matches |

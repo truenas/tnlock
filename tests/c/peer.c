@@ -323,6 +323,8 @@ void api_load(const char *lib)
 	*(void **)&api.purge_orphan = dlsym(handle, "tnl_purge_orphan");
 	*(void **)&api.orphan_get = dlsym(handle, "tnl_orphan_get");
 	*(void **)&api.token_wait = dlsym(handle, "tnl_token_wait");
+	*(void **)&api.wait_cancel = dlsym(handle, "tnl_wait_cancel");
+	*(void **)&api.close_flags = dlsym(handle, "tnl_close_flags");
 	*(void **)&api.stream_hash = dlsym(handle, "tnl_stream_hash");
 	*(void **)&api.rec_put_file = dlsym(handle, "tnl_rec_put_file");
 	*(void **)&api.rec_get_file = dlsym(handle, "tnl_rec_get_file");

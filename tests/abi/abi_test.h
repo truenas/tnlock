@@ -65,6 +65,7 @@ struct api {
 			      const tnl_lock_req *, tnl_lock_req *);
 	int (*reconnect)(tnl_ctx *, uint32_t, const tnl_key *, uint64_t,
 			 const tnl_datum *, tnl_reconnect_res *);
+	int (*wait_cancel)(tnl_ctx *, const tnl_fileid *);
 	int (*lock)(tnl_ctx *, const tnl_lock_req *, uint64_t *,
 		    tnl_lock_req *);
 	int (*unlock)(tnl_ctx *, const tnl_lock_req *);

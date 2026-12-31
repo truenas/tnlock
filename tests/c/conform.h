@@ -194,6 +194,7 @@ void t_courtesy(void);
 void t_grace_end(void);
 void t_orphan_deleg(void);
 void t_open_once(void);
+void t_lease_oplock_key(void);
 void t_kind_keys(void);
 void t_wait_ms(void);
 
@@ -224,6 +225,7 @@ void t_break_ms(void);
 void t_break_noack(void);
 void t_break_read(void);
 void t_break_call(void);
+void t_break_no_hold(void);
 void t_wait_rules(void);
 void t_break_lower(void);
 void t_opens_wait_out_a_write_caching_break(void);
@@ -252,6 +254,16 @@ void t_orphan_locks(void);
 void t_durable_open_in_a_break_makes_no_orphan(void);
 void t_orphan_break_close(void);
 void t_persist(void);
+
+/* conform_chain.c: S4.4, S4.5, S4.9 */
+void t_opens_wait_through_a_break_that_an_ack_starts_again(void);
+void t_read_handle_break_keeps_no_other_key_back(void);
+
+/* conform_orphan.c: S4.9, S6.2, S6.3, S6.4 */
+void t_close_makes_a_durable_open_an_orphan(void);
+void t_cancelled_wait_ends_its_hold(void);
+void t_lease_break_goes_to_a_context_of_its_client(void);
+void t_unsent_lease_break_purges_the_orphan(void);
 
 /* conform_lock.c: S7 */
 void t_locks_windows(void);

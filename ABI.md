@@ -12,10 +12,10 @@ What checks each claim:
 | --- | --- |
 | `crates/abi/src/lib.rs`, 26 `const assert!` blocks | the Rust `#[repr(C)]` types that the library and `tnlock-client` share, with 26 `size_of` and 49 `offset_of` checks. They are compile-time asserts, so every `cargo build` runs them. |
 | `tests/abi/abi_test.c`, 73 `_Static_assert` (24 sizes, 49 offsets) | the same numbers as the C compiler lays them out. They fire when `tests/abi/build.sh` compiles `abi_test`. |
-| `out/abi_test`, 42 cases | the boundary at run time: opens, grants, locks, records, events, reconnect, directory changes. |
+| `out/abi_test`, 43 cases | the boundary at run time: opens, grants, locks, records, events, reconnect, directory changes. |
 | `tests/abi/version.sh` | a change of the public headers that breaks a caller raises `TNL_ABI_VERSION`. `tests/abi/version_test.sh` checks that it refuses such a change and lets an added call pass. |
 | `tests/nm_check.sh` | every exported symbol begins with `tnl_`, and the exports are the names `debian/libtnlock2.symbols` lists, no more and no fewer. |
-| `debian/libtnlock2.symbols`, 65 entries | the export list by name. `debian/rules` sets `DPKG_GENSYMBOLS_CHECK_LEVEL = 4`. So when the library gains or loses a symbol, the Debian build fails until the file records it. |
+| `debian/libtnlock2.symbols`, 66 entries | the export list by name. `debian/rules` sets `DPKG_GENSYMBOLS_CHECK_LEVEL = 4`. So when the library gains or loses a symbol, the Debian build fails until the file records it. |
 
 A claim below that nothing checks is marked NOT ENFORCED.
 

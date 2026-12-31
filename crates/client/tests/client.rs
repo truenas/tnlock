@@ -323,6 +323,46 @@ fn a_directory_that_is_not_empty_stays_at_its_close() {
     ctx.close_finish(&dir_id, delete.cookie).expect("finish");
 }
 
+/// S6.2 (MS-SMB2 3.3.7.1, 3.3.5.6), S4.9 (MS-SMB2 3.3.5.16): a durable open
+/// with handle caching becomes an orphan at the loss of its connection,
+/// while its process goes on, and a reconnect takes it back. Another open
+/// closes. A cancelled wait gets no retry.
+#[test]
+fn a_durable_open_becomes_an_orphan_while_its_process_goes_on() {
+    let region = Region::new();
+    let (mut server, mut other) = (region.attach(), region.attach());
+    let file_id = file(5);
+    let client = key(5, 5);
+    let share = TNL_READ | TNL_WRITE | TNL_DELETE;
+    let mut req = smb2(file_id, client, ACC_READ_DATA | ACC_WRITE_DATA, share);
+    if let Kind::Smb2(smb2_open) = &mut req.kind {
+        (smb2_open.oplock, smb2_open.lease_state, smb2_open.key) =
+            (LEASE, CACHE_READ | CACHE_HANDLE, key(5, 0x5e));
+    }
+    (req.flags, req.cookie) = (OPEN_DURABLE, 0x5005);
+    let opened = server.open(&req).expect("durable open");
+    let both = CLOSE_ORPHAN | CLOSE_ORPHAN_ANY;
+    assert!(matches!(server.close_orphan(opened.handle, both), Err(Error::Invalid)));
+    assert_eq!(server.close_orphan(opened.handle, CLOSE_ORPHAN).expect("orphan"), Closed::Orphaned);
+    assert_eq!(other.file_info(&file_id).expect("info").orphans, 1);
+    let back = server.reconnect(KIND_SMB2, &client, 0x5005, None).expect("reconnect");
+    assert_eq!(back.granted, CACHE_READ | CACHE_HANDLE);
+    let plain = smb2(file(6), key(6, 6), ACC_READ_DATA, share);
+    let opened = server.open(&plain).expect("open");
+    assert_eq!(
+        server.close_orphan(opened.handle, CLOSE_ORPHAN_ANY).expect("close"),
+        Closed::Closed(None)
+    );
+    // A share conflict waits for the lease's handle caching to break, and
+    // the wait is cancelled.
+    let exclusive = smb2(file_id, key(7, 7), ACC_READ_DATA, 0);
+    assert!(matches!(other.open(&exclusive), Err(Error::BreakPending { .. })));
+    other.wait_cancel(&file_id).expect("cancel");
+    assert!(matches!(other.wait_cancel(&file_id), Err(Error::NotFound)));
+    server.close(back.handle).expect("close");
+    assert!(events(&mut other).iter().all(|e| e.type_ != EV_RETRY));
+}
+
 /// S3.5: each close that hands over a delete gets its own file's path,
 /// however the closes on one stripe combine. A combiner serves other
 /// contexts' closes after its own, so its own path must be kept first.

@@ -7,9 +7,10 @@ use crate::abi::*;
 use crate::engine::{valid_state, Caller, Engine, Scratch, Txn, RETRIES};
 use crate::files::{orphan_life, persists};
 use crate::layout::*;
+use crate::opens::KIND_BITS;
 use crate::platform::Platform;
 use crate::refusals::site;
-use std::sync::atomic::Ordering::{Acquire, Relaxed};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 
 /// Request classes (S3.3). An attribute open breaks no grant of its kind.
 pub const STAT_LEASE: u32 = 1;
@@ -125,6 +126,16 @@ pub fn oplock_open_target(state: u32, flags: u32) -> u32 {
     }
 }
 
+/// The changes that tnl_break takes (S4.7).
+pub const BREAK_KINDS: u32 = BREAK_DATA | BREAK_NAME | BREAK_ATTR | BREAK_SECURITY;
+
+/// True if `what`, without BREAK_NO_HOLD, names a change and no unknown bit
+/// (S4.7).
+#[inline(always)]
+pub fn break_valid(what: u32) -> bool {
+    what != 0 && what & !BREAK_KINDS == 0
+}
+
 /// S4.7: the target of tnl_break(`what`) for a grant with flags `grant_flags`
 /// in state `state` (MS-FSA 2.1.4.12, MS-SMB2 3.3.1.4, RFC 8881 18.32.4,
 /// 10.4.4, 18.30.4). A data change takes every grant that holds read or write
@@ -215,6 +226,19 @@ pub fn must_wait(state: u32, target: u32, recall: bool, breaks_handle: bool) -> 
             || (breaks_handle && state & CACHE_HANDLE != 0 && target & CACHE_HANDLE == 0))
 }
 
+/// S4.9: the state that the wait test takes for `grant_slot`. In a break, it
+/// is the state that the break began from, which an ack that breaks again
+/// keeps (S4.5; MS-FSA 2.1.5.19). Otherwise it is the grant's state.
+#[inline]
+pub fn wait_state(grant_slot: &GrantSlot) -> u32 {
+    let grant_flags = grant_slot.flags.load(Relaxed);
+    if grant_flags & GRANT_FLAG_BREAKING != 0 {
+        (grant_flags & GRANT_FROM_MASK) >> GRANT_FROM_SHIFT
+    } else {
+        grant_slot.state.load(Relaxed)
+    }
+}
+
 /// Is `grant_slot` the grant of key (client, lease)? A zero lease names no
 /// grant. A key names a grant only within its protocol (S4.1). NFS4 grants are
 /// recall grants and SMB2 grants never are, so `recall` gives the protocol.
@@ -252,8 +276,9 @@ pub enum Brk {
 impl<P: Platform> Engine<P> {
     /// Breaks grant `grant` toward `target` (S4.3). A grant in a break only
     /// gets a lower target, with no event. The ack finds the rest (MS-FSA
-    /// 2.1.4.12, the BREAK_TO cases).
-    pub fn break_grant(&self, txn: &mut Txn<'_, P>, file: u32, grant: u32, target: u32) {
+    /// 2.1.4.12, the BREAK_TO cases). False says that a break started and no
+    /// context could take its event (ev_break).
+    pub fn break_grant(&self, txn: &mut Txn<'_, P>, file: u32, grant: u32, target: u32) -> bool {
         let grant_slot = self.grant(grant);
         if grant_slot.flags.load(Relaxed) & GRANT_FLAG_BREAKING != 0 {
             let new_target = grant_slot.break_to.load(Relaxed) & target;
@@ -261,20 +286,28 @@ impl<P: Platform> Engine<P> {
                 txn.touch(grant_slot);
                 grant_slot.break_to.store(new_target, Relaxed);
             }
+            true
         } else if target != grant_slot.state.load(Relaxed) {
-            self.start_break(txn, file, grant, target);
+            self.start_break(txn, file, grant, target)
+        } else {
+            true
         }
     }
 
-    /// Starts a break to `target` (S4.3). The epoch goes up by one, and the
-    /// home gets TNL_EV_BREAK. A break that needs an ack lasts until the ack or
-    /// the timeout (S4.6). Otherwise the grant is at `target` at once.
-    pub fn start_break(&self, txn: &mut Txn<'_, P>, file: u32, grant: u32, target: u32) {
-        self.start_break_from(txn, file, grant, target, false);
+    /// Starts a break to `target` (S4.3), and the home gets TNL_EV_BREAK. The
+    /// epoch goes up by one, but a break that an ack starts keeps it. A break
+    /// that needs an ack lasts until the ack or the timeout (S4.6). Otherwise
+    /// the grant is at `target` at once. The result is that of ev_break.
+    pub fn start_break(&self, txn: &mut Txn<'_, P>, file: u32, grant: u32, target: u32) -> bool {
+        self.start_break_from(txn, file, grant, target, false)
     }
 
     /// Does what start_break does. With `spare`, the event takes the node
     /// that the file keeps for the grant's break, if it keeps one (S4.12).
+    /// A grant that is in a break is one that an ack breaks again (S4.5).
+    /// Its epoch (MS-SMB2 3.3.4.7 <249>), the state that its first break
+    /// began from (S4.9) and its lowered target stay. Only the target sent
+    /// changes.
     pub fn start_break_from(
         &self,
         txn: &mut Txn<'_, P>,
@@ -282,14 +315,17 @@ impl<P: Platform> Engine<P> {
         grant: u32,
         target: u32,
         spare: bool,
-    ) {
+    ) -> bool {
         let file_slot = self.file(file);
         let grant_slot = self.grant(grant);
         let from = grant_slot.state.load(Relaxed);
         let ack = needs_ack(from, target, grant_slot.flags.load(Relaxed) & GRANT_FLAG_RECALL != 0);
+        let again = grant_slot.flags.load(Relaxed) & GRANT_FLAG_BREAKING != 0;
         txn.touch(grant_slot);
         txn.count(COUNT_BREAKS);
-        grant_slot.epoch.store(grant_slot.epoch.load(Relaxed).wrapping_add(1), Relaxed);
+        if !again {
+            grant_slot.epoch.store(grant_slot.epoch.load(Relaxed).wrapping_add(1), Relaxed);
+        }
         if ack {
             let timeout_ms = if grant_slot.break_ms.load(Relaxed) != 0 {
                 grant_slot.break_ms.load(Relaxed)
@@ -297,24 +333,25 @@ impl<P: Platform> Engine<P> {
                 self.layout.break_timeout_ms
             };
             let deadline = self.platform.now_ms() + timeout_ms as u64;
-            if grant_slot.flags.load(Relaxed) & GRANT_FLAG_BREAKING == 0 {
+            if !again {
+                let began = (from << GRANT_FROM_SHIFT) & GRANT_FROM_MASK;
                 grant_slot
                     .flags
-                    .store(grant_slot.flags.load(Relaxed) | GRANT_FLAG_BREAKING, Relaxed);
+                    .store(grant_slot.flags.load(Relaxed) | GRANT_FLAG_BREAKING | began, Relaxed);
                 txn.touch(file_slot);
                 file_slot.breaking_count.store(file_slot.breaking_count.load(Relaxed) + 1, Relaxed);
+                grant_slot.break_to.store(target, Relaxed);
             }
-            grant_slot.break_to.store(target, Relaxed);
             grant_slot.sent.store(target, Relaxed);
             grant_slot.deadline.store(deadline, Relaxed);
             self.set_deadline(txn, file, deadline);
         } else {
-            if grant_slot.flags.load(Relaxed) & GRANT_FLAG_BREAKING != 0 {
+            if again {
                 self.end_break(txn, file, grant);
             }
             self.grant_set_state(txn, file, grant, target);
         }
-        self.ev_break_from(txn, grant, file, from, target, if ack { EVF_ACK } else { 0 }, spare);
+        self.ev_break_from(txn, grant, file, from, target, if ack { EVF_ACK } else { 0 }, spare)
     }
 
     /// Ends the grant's break. Its state stays.
@@ -322,7 +359,10 @@ impl<P: Platform> Engine<P> {
         let file_slot = self.file(file);
         let grant_slot = self.grant(grant);
         txn.touch(grant_slot);
-        grant_slot.flags.store(grant_slot.flags.load(Relaxed) & !GRANT_FLAG_BREAKING, Relaxed);
+        grant_slot.flags.store(
+            grant_slot.flags.load(Relaxed) & !(GRANT_FLAG_BREAKING | GRANT_FROM_MASK),
+            Relaxed,
+        );
         grant_slot.deadline.store(0, Relaxed);
         txn.touch(file_slot);
         file_slot.breaking_count.store(file_slot.breaking_count.load(Relaxed) - 1, Relaxed);
@@ -330,7 +370,7 @@ impl<P: Platform> Engine<P> {
 
     /// Applies an ack of `state` (S4.5). The state becomes `state`. On a
     /// delete-pending stream the target loses handle caching. If the target
-    /// was lowered, a state still above it breaks again to it (MS-FSA
+    /// was lowered, a state still above it breaks again toward it (MS-FSA
     /// 2.1.5.19). Waiters retry.
     pub fn ack_break(&self, txn: &mut Txn<'_, P>, file: u32, grant: u32, state: u32) {
         txn.count(COUNT_ACKS);
@@ -347,7 +387,15 @@ impl<P: Platform> Engine<P> {
             grant_slot.break_to.store(grant_slot.break_to.load(Relaxed) & !CACHE_HANDLE, Relaxed);
         }
         if state & !grant_slot.break_to.load(Relaxed) != 0 {
-            let to = grant_slot.break_to.load(Relaxed);
+            // A lease loses handle caching alone first, as Windows servers
+            // do, and its next ack takes it on to the target (S4.5).
+            let lease =
+                grant_slot.flags.load(Relaxed) & (GRANT_FLAG_RECALL | GRANT_FLAG_OPLOCK) == 0;
+            let to = if lease && state & CACHE_HANDLE != 0 {
+                state & !CACHE_HANDLE
+            } else {
+                grant_slot.break_to.load(Relaxed)
+            };
             self.start_break(txn, file, grant, to);
         } else {
             self.end_break(txn, file, grant);
@@ -682,7 +730,8 @@ impl<P: Platform> Engine<P> {
     /// grants of other keys. With `purge`, the orphans whose grant it breaks
     /// go first, since they cannot ack (S6.3; MS-SMB2 3.3.4.7). Stale recall
     /// grants go on the way (S4.8). A target of 0 also breaks the key's own
-    /// Level II oplock.
+    /// Level II oplock. `requester` is the context of an SMB2 caller, which
+    /// takes a lease break that no other context can (`lost_break`).
     #[allow(clippy::too_many_arguments)]
     pub fn break_others<F: Fn(u32, u32) -> u32>(
         &self,
@@ -694,6 +743,7 @@ impl<P: Platform> Engine<P> {
         recall: bool,
         breaks_handle: bool,
         purge: bool,
+        requester: Option<(u32, u32)>,
         target_of: F,
     ) -> Brk {
         if purge && self.file(file).orphan_count.load(Relaxed) > 0 {
@@ -746,19 +796,23 @@ impl<P: Platform> Engine<P> {
                     self.drop_grant(txn, file, grant);
                     self.wake_waiters(txn, file);
                 } else {
-                    let recall = grant_slot.flags.load(Relaxed) & GRANT_FLAG_RECALL != 0;
+                    let grant_flags = grant_slot.flags.load(Relaxed);
+                    let recall = grant_flags & GRANT_FLAG_RECALL != 0;
                     let state = grant_slot.state.load(Relaxed);
-                    let target = target_of(state, grant_slot.flags.load(Relaxed));
-                    if target != state {
-                        self.break_grant(txn, file, grant, target);
-                        if must_wait(state, target, recall, breaks_handle) {
-                            if let Some((proc, proc_gen)) =
-                                self.dead_home(txn.log(), self.grant(grant))
-                            {
-                                return Brk::Reap(proc, proc_gen);
-                            }
-                            wait = true;
+                    let target = target_of(state, grant_flags);
+                    // S4.9: the wait test takes the state that a break in
+                    // progress began from.
+                    let from = wait_state(grant_slot);
+                    if target != state && !self.break_grant(txn, file, grant, target) {
+                        self.lost_break(txn, file, grant, client, requester);
+                    }
+                    if must_wait(from, target_of(from, grant_flags), recall, breaks_handle)
+                        && grant_slot.flags.load(Relaxed) & GRANT_FLAG_BREAKING != 0
+                    {
+                        if let Some((proc, proc_gen)) = self.dead_home(txn.log(), grant_slot) {
+                            return Brk::Reap(proc, proc_gen);
                         }
+                        wait = true;
                     }
                 }
             } else if grant_slot.flags.load(Relaxed) & GRANT_FLAG_OPLOCK != 0
@@ -817,10 +871,12 @@ impl<P: Platform> Engine<P> {
         breaks_handle: bool,
         target_of: F,
     ) -> Option<Brk> {
-        let (client, lease, recall) = {
+        let (client, lease, recall, requester) = {
             let open_slot = self.open_s(open);
             let recall = open_slot.flags.load(Relaxed) as u32 & OPEN_RECALL != 0;
-            (open_slot.client.get(), open_slot.lease.get(), recall)
+            let requester = (open_slot.open_state.load(Relaxed) & KIND_BITS == 0)
+                .then(|| (open_slot.ctx.load(Relaxed), open_slot.ctx_gen.load(Relaxed)));
+            (open_slot.client.get(), open_slot.lease.get(), recall, requester)
         };
         if self.orphans_block(txn.log(), file, &client, &lease, recall, &target_of) {
             return None;
@@ -834,8 +890,138 @@ impl<P: Platform> Engine<P> {
             recall,
             breaks_handle,
             true,
+            requester,
             target_of,
         ))
+    }
+
+    /// S4.4, S6.3: lease grant `grant` started a break whose event no context
+    /// could take, since its opens are all orphans and its home ended.
+    /// MS-SMB2 3.3.4.7 sends a lease break on "the first available
+    /// connection" of the lease's ClientGuid. So `requester`, the context of
+    /// an SMB2 caller with client key `client`, takes it when `client` is the
+    /// lease's. Otherwise the send fails. A persistent open's lease then
+    /// stays in its break ("the server MUST take no further action"). The
+    /// other orphans went before the break (break_unsent), and a lease whose
+    /// opens are left is at 0 at once, as 3.3.4.7 completes the break with
+    /// "NONE". Oplocks and recall grants are left as they are, since S6.3
+    /// purges the orphans of an oplock that breaks, and a recall waits for a
+    /// reclaim.
+    #[cold]
+    #[inline(never)]
+    pub fn lost_break(
+        &self,
+        txn: &mut Txn<'_, P>,
+        file: u32,
+        grant: u32,
+        client: &Key,
+        requester: Option<(u32, u32)>,
+    ) {
+        let grant_slot = self.grant(grant);
+        if grant_slot.flags.load(Relaxed)
+            & (GRANT_FLAG_BREAKING | GRANT_FLAG_RECALL | GRANT_FLAG_OPLOCK)
+            != GRANT_FLAG_BREAKING
+        {
+            return;
+        }
+        if let Some((ctx, ctx_gen)) = requester {
+            if grant_slot.client.get() == *client
+                && self.ctx_valid(txn.log(), site::LOST_BREAK, ctx, ctx_gen)
+            {
+                self.set_home(txn, grant, ctx, ctx_gen);
+                self.note_home_open(txn, grant, false);
+                self.resend_break(txn, file, grant);
+                return;
+            }
+        }
+        let mut open = self.file(file).opens.load(Relaxed);
+        let mut open_steps = 0;
+        while txn.step_ok(site::LOST_BREAK, TABLE_OPEN, open, open_steps) {
+            let open_slot = self.open_s(open);
+            if open_slot.grant.load(Relaxed) == grant && persists(open_slot) {
+                return;
+            }
+            open = open_slot.next.load(Relaxed);
+            open_steps += 1;
+        }
+        self.end_break(txn, file, grant);
+        self.grant_set_state(txn, file, grant, 0);
+        self.wake_waiters(txn, file);
+    }
+
+    /// S6.3: would a break of lease grant `grant` reach no context, as
+    /// lost_break finds? That holds when the lease is not in a break, its
+    /// home ended with no live open of it left (ev_break), and `requester`
+    /// does not have its client key. Windows servers then close the lease's
+    /// durable opens, so step 3 of S3.4 purges such orphans first. Context
+    /// `log` counts a refusal.
+    #[cold]
+    #[inline(never)]
+    pub fn break_unsent(
+        &self,
+        log: u32,
+        file: u32,
+        grant: u32,
+        client: &Key,
+        requester: Option<(u32, u32)>,
+    ) -> bool {
+        let grant_slot = self.grant(grant);
+        grant_slot.flags.load(Relaxed)
+            & (GRANT_FLAG_BREAKING | GRANT_FLAG_RECALL | GRANT_FLAG_OPLOCK)
+            == 0
+            && !self.ctx_valid(
+                log,
+                site::UNSENT_BREAK,
+                grant_slot.home.load(Relaxed),
+                grant_slot.home_gen.load(Relaxed),
+            )
+            && self.live_home(log, file, grant, 0).is_none()
+            && !requester.is_some_and(|(ctx, ctx_gen)| {
+                grant_slot.client.get() == *client
+                    && self.ctx_valid(log, site::UNSENT_BREAK, ctx, ctx_gen)
+            })
+    }
+
+    /// File `file` may now have a grant with caching or a wait hold, so a
+    /// break without a hold takes the lock (FileSlot::quiet). The caller
+    /// holds the file's stripe, which makes it the one writer of the word.
+    #[inline]
+    pub fn unquiet(&self, file: u32) {
+        let quiet = &self.file(file).quiet;
+        if quiet.load(Relaxed) != 0 {
+            quiet.store(0, Release);
+        }
+    }
+
+    /// A locked break without a hold found nothing to break on file `file`.
+    /// The file becomes quiet (FileSlot::quiet) if no grant has caching, the
+    /// file has no wait holds, and nothing is in flight on its stripe. That
+    /// is so outside a combiner's transaction and before this one logs a
+    /// change. A rollback could bring back a change that is in flight.
+    pub fn mark_quiet(&self, txn: &mut Txn<'_, P>, file: u32) {
+        let file_slot = self.file(file);
+        if txn.nested()
+            || txn.logged()
+            || file_slot.quiet.load(Relaxed) != 0
+            || file_slot.holds.load(Relaxed) != 0
+        {
+            return;
+        }
+        let mut grant = file_slot.grants.load(Relaxed);
+        let mut steps = 0;
+        while txn.step_ok(site::MARK_QUIET, TABLE_GRANT, grant, steps) {
+            let grant_slot = self.grant(grant);
+            if grant_slot.state.load(Relaxed) != 0 {
+                return;
+            }
+            grant = grant_slot.next.load(Relaxed);
+            steps += 1;
+        }
+        // A refused link ends the walk early, so only its end makes the file
+        // quiet.
+        if grant == 0 {
+            file_slot.quiet.store(1, Release);
+        }
     }
 
     /// tnl_break (S4.7). tnl_break_read is this call with `what` set to
@@ -850,7 +1036,9 @@ impl<P: Platform> Engine<P> {
         token: &mut u64,
     ) -> i32 {
         *token = 0;
-        if what == 0 || what & !(BREAK_DATA | BREAK_NAME | BREAK_ATTR | BREAK_SECURITY) != 0 {
+        let no_hold = what & BREAK_NO_HOLD != 0;
+        let what = what & !BREAK_NO_HOLD;
+        if !break_valid(what) {
             return TNL_INVALID;
         }
         for _ in 0..RETRIES {
@@ -876,8 +1064,12 @@ impl<P: Platform> Engine<P> {
             ) {
                 // S4.11: the change follows, so the break holds until
                 // tnl_break_end or the close (RFC 8881 18.30.4, 18.9.4).
-                Brk::Go => {
+                Brk::Go if !no_hold => {
                     self.hold_break(&mut txn, file, open, what);
+                    TNL_OK
+                }
+                Brk::Go => {
+                    self.mark_quiet(&mut txn, file);
                     TNL_OK
                 }
                 Brk::Unavailable => TNL_UNAVAILABLE,
@@ -888,7 +1080,9 @@ impl<P: Platform> Engine<P> {
                     if want_token {
                         *token = waiter_token;
                     }
-                    self.hold_break(&mut txn, file, open, what);
+                    if !no_hold {
+                        self.hold_break(&mut txn, file, open, what);
+                    }
                     let hold = self.what_hold(open, what);
                     self.hold_wait(&mut txn, caller, file, &hold);
                     TNL_BREAK_PENDING

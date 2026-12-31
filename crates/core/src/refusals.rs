@@ -187,6 +187,15 @@ sites! {
     LEVEL_TWO_LIMIT = 121, "level_two_limit: a file's grants";
     // stats.rs
     PURGE_ORPHAN = 122, "purge_orphan: the context that made a courtesy orphan";
+    // grants.rs
+    MARK_QUIET = 123, "mark_quiet: a file's grants";
+    LOST_BREAK = 124, "lost_break: the requester's context and a file's opens";
+    // holds.rs
+    WAIT_CANCEL = 125, "wait_cancel: a file's waiters and holds";
+    // opens.rs
+    BREAKING_LIMIT = 126, "breaking_limit: a file's grants";
+    // grants.rs
+    UNSENT_BREAK = 127, "break_unsent: a grant's home and the requester's context";
 }
 
 /// One refusal, as a ring holds it.

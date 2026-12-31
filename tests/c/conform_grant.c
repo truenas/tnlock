@@ -279,7 +279,8 @@ void t_ack_rules(void)
 }
 
 /* S4.5 (MS-FSA 2.1.5.19): on a delete-pending stream the ack's target
- * loses handle caching, since 2.1.5.19 tests Stream.IsDeleted. The delete
+ * loses handle caching, since 2.1.5.19 tests Stream.IsDeleted. The break
+ * that the ack starts keeps the epoch (MS-SMB2 3.3.4.7 <249>). The delete
  * of a file itself marks its link (2.1.5.15.3), and the ack there keeps
  * handle caching. */
 void t_ack_delete_pending(void)
@@ -319,7 +320,7 @@ void t_ack_delete_pending(void)
 			EXPECT(wait_break(peer_a, 18, &event, 2000), "no second break");
 			EQ(event.from, CACHE_READ_HANDLE);
 			EQ(event.to, TNL_CACHE_READ);
-			EQ(event.epoch, 3);
+			EQ(event.epoch, 2);
 			EQ(event.flags & TNL_EVF_ACK, TNL_EVF_ACK);
 			EQ(p_break_ack(peer_a, &file, &client, &lease, TNL_CACHE_READ), TNL_OK);
 		} else {
@@ -624,6 +625,71 @@ void t_break_call(void)
 	EXPECT(no_break(peer_a, 49, 200), "the own grant was broken");
 }
 
+/* S4.7, S4.11 (MS-SMB2 3.3.1.4): tnl_break() with TNL_BREAK_NO_HOLD breaks
+ * as it does without the flag, and holds nothing. It leaves the hold of an
+ * earlier break through the handle. On a file where nothing caches it skips
+ * the lock, so the leases below come after many such calls. Each must still
+ * break, whether its grant is new or got its caching back. */
+void t_break_no_hold(void)
+{
+	const uint32_t what = TNL_BREAK_DATA | TNL_BREAK_NO_HOLD;
+	struct peer *peer_a = start(), *peer_b = start(), *peer_c = start();
+	tnl_open_req io_req = {
+		.kind = TNL_KIND_LOCAL, .flags = TNL_OPEN_IO, .file = fid(60),
+		.args.local = { .access = TNL_READ, .off = 0, .len = 10 },
+	};
+	treq req, read;
+	tnl_open_res res_a, res_b, res_c, res_io;
+	tnl_event event;
+	uint64_t token = 0;
+
+	if (peer_a == NULL || peer_b == NULL || peer_c == NULL)
+		return;
+	req = oreq(60, TNL_READ | TNL_WRITE, SHARE_ALL);
+	EQ(p_open(peer_b, 0, &req, &res_b), TNL_OK);
+	EQ(p_break(peer_b, res_b.handle, TNL_BREAK_NO_HOLD, &token), TNL_INVALID);
+	EQ(p_break(peer_b, res_b.handle, what | 0x10, &token), TNL_INVALID);
+	EQ(p_open_t(peer_b, 0, &io_req, &res_io), TNL_OK);
+	for (int i = 0; i < 3000; i++)
+		EQ(p_break(peer_b, res_b.handle, what, &token), TNL_OK);
+	EQ(p_break(peer_b, res_io.handle, what, &token), TNL_INVALID);
+	EQ(p_close(peer_b, 0, res_io.handle, NULL), TNL_OK);
+	for (uint64_t key = 1; key <= 3; key++) {
+		read = lreq(60, TNL_READ, SHARE_ALL, key, TNL_CACHE_READ);
+		EQ(p_open(peer_a, 0, &read, &res_a), TNL_OK);
+		EQ(res_a.granted, TNL_CACHE_READ);
+		EQ(p_break(peer_b, res_b.handle, what, &token), TNL_OK);
+		EXPECT(wait_break(peer_a, 60, &event, 2000), "a new lease did not break");
+		EQ(event.from, TNL_CACHE_READ);
+		EQ(event.to, 0);
+		/* The break holds nothing, so another key gets read caching. */
+		req = lreq(60, TNL_READ, SHARE_ALL, 100 + key, TNL_CACHE_READ);
+		EQ(p_open(peer_c, 0, &req, &res_c), TNL_OK);
+		EQ(res_c.granted, TNL_CACHE_READ);
+		EQ(p_close(peer_c, 0, res_c.handle, NULL), TNL_OK);
+		/* The lease keeps its open at 0, and gets read caching back. */
+		for (int i = 0; i < 100; i++)
+			EQ(p_break(peer_b, res_b.handle, what, &token), TNL_OK);
+		EQ(p_open(peer_a, 0, &read, &res_c), TNL_OK);
+		EQ(res_c.granted, TNL_CACHE_READ);
+		EQ(p_break(peer_b, res_b.handle, what, &token), TNL_OK);
+		EXPECT(wait_break(peer_a, 60, &event, 2000),
+		       "a lease that got caching back did not break");
+		EQ(event.to, 0);
+		EQ(p_close(peer_a, 0, res_c.handle, NULL), TNL_OK);
+		EQ(p_close(peer_a, 0, res_a.handle, NULL), TNL_OK);
+	}
+	EQ(p_break(peer_b, res_b.handle, TNL_BREAK_DATA, &token), TNL_OK);
+	EQ(p_break(peer_b, res_b.handle, what, &token), TNL_OK);
+	req = lreq(60, TNL_READ, SHARE_ALL, 200, TNL_CACHE_READ);
+	EQ(p_open(peer_c, 0, &req, &res_c), TNL_OK);
+	EQ(res_c.granted, 0);
+	EQ(p_break_end(peer_b, res_b.handle), TNL_OK);
+	req = lreq(60, TNL_READ, SHARE_ALL, 201, TNL_CACHE_READ);
+	EQ(p_open(peer_c, 0, &req, &res_c), TNL_OK);
+	EQ(res_c.granted, TNL_CACHE_READ);
+}
+
 /* S3.4 step 6, S4.9 (MS-FSA 2.1.4.12): a break from read and handle caching
  * to none needs an ack, not a wait. */
 void t_wait_rules(void)
@@ -698,7 +764,8 @@ void t_wait_rules(void)
 }
 
 /* S4.3, S4.5, S4.9 (MS-FSA 2.1.4.12, 2.1.5.19): a write lowers a break of
- * handle caching. */
+ * handle caching. The break that the ack starts keeps the epoch (MS-SMB2
+ * 3.3.4.7 <249>). */
 void t_break_lower(void)
 {
 	struct peer *peer_a = start(), *peer_b = start(), *peer_c = start();
@@ -726,11 +793,11 @@ void t_break_lower(void)
 	EXPECT(wait_break(peer_a, 55, &event, 2000), "no second break");
 	EQ(event.from, TNL_CACHE_READ);
 	EQ(event.to, 0);
-	EQ(event.epoch, 3);
+	EQ(event.epoch, 2);
 	EQ(event.flags & TNL_EVF_ACK, 0);
 	EQ(probe(peer_a, 55, 1, &res_a), TNL_OK);
 	EQ(res_a.granted, 0);
-	EQ(res_a.epoch, 3);
+	EQ(res_a.epoch, 2);
 	EQ(res_a.flags, 0);
 	EQ(p_open(peer_c, 0, &req_c, &res_c), TNL_SHARING_VIOLATION);
 	EQ(p_close(peer_a, 0, handle_a, NULL), TNL_OK);
@@ -738,7 +805,8 @@ void t_break_lower(void)
 }
 
 /* S4.3, S4.5, S4.9 (MS-FSA 2.1.4.12, 2.1.5.19): opens wait out a break of
- * write caching. */
+ * write caching. The break that the ack starts keeps the epoch (MS-SMB2
+ * 3.3.4.7 <249>). */
 void t_opens_wait_out_a_write_caching_break(void)
 {
 	struct peer *peer_a = start(), *peer_b = start(), *peer_d = start(), *peer_e = start();
@@ -764,7 +832,7 @@ void t_opens_wait_out_a_write_caching_break(void)
 	EXPECT(wait_break(peer_a, 56, &event, 2000), "no second break");
 	EQ(event.from, CACHE_READ_HANDLE);
 	EQ(event.to, TNL_CACHE_READ);
-	EQ(event.epoch, 3);
+	EQ(event.epoch, 2);
 	EQ(event.flags & TNL_EVF_ACK, TNL_EVF_ACK);
 	EQ(probe(peer_a, 56, 1, &res_a), TNL_OK);
 	EQ(res_a.granted, CACHE_READ_HANDLE);

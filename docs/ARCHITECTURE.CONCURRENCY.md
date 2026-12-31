@@ -102,6 +102,16 @@ does not move with the lock from core to core.
   use at the handle's generation. A handle keeps only 21 bits of the
   generation (SPEC S1.4), and a rollback can leave a free slot with its
   owner and file, so the state is what refuses such a slot.
+- `tnl_break` with `TNL_BREAK_NO_HOLD` reads the file's quiet word
+  (`FileSlot::quiet`), and then checks the open as `tnl_io_check` does
+  (`Engine::break_fast`). The word is 1 only while no grant of the file
+  has caching and the file has no wait holds. A grant that gets caching
+  and a wait's hold set it to 0 under the lock, before their change is
+  logged. Only a locked break without a hold sets it to 1, outside a
+  combiner's transaction and before its own transaction logs a change,
+  so a rollback cannot bring back a grant that it missed. The word is
+  outside undo images, so a crash leaves it at 0 or at a value that is
+  true.
 - `handle_stripe` reads a file slot's `bucket` with no lock, through any
   handle that names the slot, a stale one too. So `create_file` zeroes a
   new file's slot around `bucket`, and then stores it as one word. Such

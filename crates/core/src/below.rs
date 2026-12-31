@@ -301,6 +301,7 @@ impl<P: Platform> Engine<P> {
                                     false,
                                     true,
                                     true,
+                                    None,
                                     below_target,
                                 ) {
                                     Brk::Wait if !wait => {

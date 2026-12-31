@@ -448,8 +448,9 @@ The step purges the orphans (S6.3) that conflict with the request by
 share mode, and those whose grant the request would break to a state
 without handle caching. MS-SMB2 3.3.4.7 closes a durable open with no
 connection only when the new lease state lacks handle caching. A break
-that keeps handle caching comes in step 5, and it waits for the orphan's
-reconnect or for its timeout (S6.3).
+that keeps handle caching comes in step 5, and S6.3 says where it goes.
+When S6.3 finds no context for the break of an orphan's lease, the step
+purges the orphan instead.
 
 A share conflict leaves an orphan whose grant has the requester's key,
 since an operation breaks no oplock of its own key (MS-FSA 2.1.4.12.2).
@@ -549,9 +550,10 @@ the ack or at the timeout.
 
 #### Step 7. The open and its grant
 
-The step records the open, grants caching (S4.4), stores the blob and
-the owner data (S6.5), indexes the durable cookie (S6), and returns
-`TNL_OK`.
+A lease request whose key is the key of an oplock grant returns
+`TNL_INVALID` here (S4.1). Otherwise the step records the open, grants
+caching (S4.4), stores the blob and the owner data (S6.5), indexes the
+durable cookie (S6), and returns `TNL_OK`.
 
 ### S3.5 Close and delete on close
 
@@ -577,9 +579,10 @@ directory not empty at the close of its open with
 `TNL_CLOSE_NOT_EMPTY`. The file does not become delete pending by that
 close. The close is otherwise a `tnl_close()`, and a delete pending that
 another open set stays. The flag applies only to the open of a directory
-itself, which is stream 0 opened with `TNL_OPEN_DIR`. On another open,
-or with another flag, the close gives `TNL_INVALID`, and the handle
-stays open.
+itself, which is stream 0 opened with `TNL_OPEN_DIR`. It may come with
+`TNL_CLOSE_ORPHAN` or `TNL_CLOSE_ORPHAN_ANY` (S6.2), and it then applies
+if the open closes. On another open, or with a flag that the call does
+not know, the close gives `TNL_INVALID`, and the handle stays open.
 
 #### The last Windows open
 
@@ -966,7 +969,12 @@ of that client's delegation, and it is never the delegation's home
 A file has at most one grant per key. Opens with the same key share the
 grant and never break it. An oplock's key is its open's own (S3.0). So
 an oplock request whose key already has a grant on the file returns
-`TNL_INVALID`, since the two opens would never break each other.
+`TNL_INVALID`, since the two opens would never break each other. A lease
+request whose key is the key of an oplock grant on the file returns
+`TNL_INVALID` for the same reason. MS-SMB2 3.3.5.9.8 looks for a lease
+only among the leases of the client, so a lease never finds an oplock.
+MS-FSA 2.1.4.12.2 matches an open that has no oplock key only with
+itself.
 
 ### S4.2 Grant states
 
@@ -1022,10 +1030,11 @@ If the target is below the grant's state, the grant breaks as follows.
   the grant is a recall grant. The grant is then in a break until the
   ack (S4.5) or the timeout (S4.6).
 - A break without an ack sets the grant's state to the target at once.
-- Each break raises the grant's epoch by 1. It sends `TNL_EV_BREAK` to
-  the grant's home context (S4.4), with the state that it breaks from,
-  the state that it breaks to, the new epoch, and `TNL_EVF_ACK` if an
-  ack is needed.
+- Each break raises the grant's epoch by 1. A break that an ack starts
+  keeps the epoch (S4.5).
+- A break sends `TNL_EV_BREAK` to the grant's home context (S4.4), with
+  the state that it breaks from, the state that it breaks to, the
+  grant's epoch, and `TNL_EVF_ACK` if an ack is needed.
 - If the grant is already in a break, its break target becomes the
   intersection of the two targets, and no event is sent now. The ack
   finds the rest (S4.5).
@@ -1061,8 +1070,24 @@ over the allocated data. Without `TNL_OPEN_ALLOC`, and for a recall
 grant (RFC 8881 18.10.4), every lock counts. A state with write caching
 is still granted.
 
-Nothing is granted while a grant of another key is in a break or holds
-write caching (MS-FSA 2.1.5.18.2).
+Nothing is granted while a grant of another key holds write caching.
+Nothing is granted either while a grant of another key is in a break
+that began from a state with write caching, or while a recall grant of
+another key is in a break. MS-FSA 2.1.5.18.2 grants no shared oplock
+while the stream's oplock state is EXCLUSIVE, and 2.1.5.18.1 grants no
+exclusive one while a break runs. A break that an ack starts again
+counts from the state that the first break began from (S4.5).
+
+A break of a lease that holds read and handle caching, and no write
+caching, keeps no other key from read caching, or from read and handle
+caching. MS-FSA 2.1.4.13 gives a stream whose read and handle leases
+are all in such a break the state
+(READ_CACHING|HANDLE_CACHING|BREAK_TO_READ_CACHING) or
+(READ_CACHING|HANDLE_CACHING|BREAK_TO_NO_CACHING). 2.1.5.18.2 lists both
+states among those in which it grants READ_CACHING and
+(READ_CACHING|HANDLE_CACHING). The test at the start of 2.1.5.18.2
+refuses any state with a BREAK_TO flag, which contradicts those lists.
+tnlock follows the lists.
 
 MS-FSA 2.1.5.18.2 grants Level II only while the stream's oplock state
 is no oplock, Level II or read caching. It grants read and handle
@@ -1136,6 +1161,12 @@ then moves to another context of its owner, if the owner lives on, as
 for a recall grant without opens (S4.8). Whenever the home moves, the
 new home gets a break in progress again, as the same event (S6.4).
 
+A lease break that finds no live open of the lease, and a home that has
+ended, goes to the context of the caller of the operation that breaks,
+if the caller has the lease's client key. MS-SMB2 3.3.4.7 sends a lease
+break "using the first available connection" whose ClientGuid is the
+lease's. That context becomes the home, noted as holding no open (S6.3).
+
 The result has the grant's state and epoch.
 
 ### S4.5 Break acks
@@ -1154,11 +1185,24 @@ Otherwise the grant's state becomes `state`. If the file is a stream
 whose own delete is pending, the break target loses handle caching.
 MS-FSA 2.1.5.19 tests Open.Stream.IsDeleted, which 2.1.5.15.3 sets for a
 named stream alone. If the state is still above the break target,
-because the target was lowered (S4.3), the grant breaks again from that
-state to the target by the rules of S4.3 (MS-FSA 2.1.5.19). That is a
-new break, so its timeout (S4.6) starts then. Otherwise the break ends.
-Either way, the waiters on the file get `TNL_EV_RETRY`, and their holds
-keep the grant at its target until they retry (S4.11).
+because the target was lowered (S4.3), the grant breaks again, as the
+next paragraph says. Otherwise the break ends. Either way, the waiters
+on the file get `TNL_EV_RETRY`, and their holds keep the grant at its
+target until they retry (S4.11).
+
+The new break goes from the state to the break target by the rules of
+S4.3 (MS-FSA 2.1.5.19). A lease whose state has handle caching breaks
+to its state without handle caching instead, and the next ack takes it
+on to the target. So a lease that acks read and handle caching while
+its target is 0 breaks to read caching, and its ack of read caching
+then breaks it to 0 with no ack. Windows servers send these two breaks.
+MS-FSA 2.1.5.19 grants read and handle caching at that ack instead
+(GAPS.md). The new break keeps the grant's epoch. MS-SMB2 3.3.4.7 <249>
+says that Windows does not raise Lease.Epoch when, at an ack, "the
+server sends another Lease Break Notification to further downgrade the
+lease state". The new break's timeout (S4.6) starts when it does. It
+still counts as the break that the first one began, so the operations
+that wait for the first break wait for it too (S4.9).
 
 ### S4.6 Break timeout
 
@@ -1219,6 +1263,13 @@ holds the grants at their targets until `tnl_break_end(handle)` or the
 handle's close (S4.11). `what` may combine the bits. Other bits, or 0,
 give `TNL_INVALID`, whatever the handle. So does the handle of an I/O
 open, which broke the grants as it opened (S3.7).
+
+`TNL_BREAK_NO_HOLD` may join the bits. The call then makes no hold. It
+does what the call without the flag and then `tnl_break_end(handle)`
+do, but the holds of earlier calls through the handle stay. So a grant
+that comes after the call does not break for that change. A call that
+waits still holds as a wait (S4.11). The flag alone, with no change
+named, gives `TNL_INVALID`.
 `tnl_break_read(handle, &token)` is `tnl_break()` with `TNL_BREAK_DATA`.
 
 Orphans whose grant the call would break are purged (S6.3), except
@@ -1244,7 +1295,12 @@ separate questions, which MS-FSA 2.1.4.12 calls AcknowledgeRequired and
 NeedToWait. An operation waits for a grant's break, with
 `TNL_BREAK_PENDING`, when its target for the grant is below the grant's
 state and one of the three cases below holds. The grant's state here is
-its state before any break in progress.
+its state before any break in progress. When an ack starts the break
+again (S4.5), that state is the one that the first break began from,
+until the break ends. MS-FSA 2.1.4.12 makes the operation wait "until
+the oplock break is acknowledged". At an ack that leads to a new break,
+2.1.5.19 ends the ack's operation before it releases the waiters, so they
+go on waiting.
 
 - The state has write caching, and the target has not.
 - The state has handle caching, the target has not, and the operation is
@@ -1264,6 +1320,18 @@ or 0 when there is none. `tnl_token_wait(token, &ms)` gives the same for
 any token of the caller's context, and `TNL_NOT_FOUND` for a token that
 no longer waits. So a server that waits on its event descriptor alone
 arms a timer, and it retries when the timer fires.
+
+`tnl_wait_cancel(file)` ends the waits of the caller's context on
+`file`, for a request that its client cancelled (MS-SMB2 3.3.5.16) or
+that a lost connection ends (3.3.7.1). MS-FSA 2.1.5.20 fails such an
+operation with STATUS_CANCELED, and it never resumes. So the context
+gets no `TNL_EV_RETRY` for those waits after the call, and their hold
+ends (S4.11). An event that was queued before the call may still come
+(S9.3). The breaks that the request started go on, since 2.1.5.20 undoes
+none of them. The waits of a context on a file share one token (S9.3).
+So a server whose context has another request waiting on the file
+retries that request after the call. The call returns `TNL_NOT_FOUND`
+when the context had no wait and no wait hold on the file.
 
 ### S4.10 Release of a recall grant
 
@@ -1295,7 +1363,8 @@ SETATTR "cannot proceed to actually change an attribute until each such
 delegation is returned or revoked", and 18.9.4 says the same of LINK.
 tnlock breaks, and the server changes the file after the call. So
 `tnl_break()` holds until `tnl_break_end(handle)`, or until the close of
-the handle that it went through. A delete open (S3.0) and an I/O open
+the handle that it went through. With `TNL_BREAK_NO_HOLD` it makes no
+such hold (S4.7). A delete open (S3.0) and an I/O open
 that writes (S3.7) hold until they close, so that the rename, unlink or
 write that they serve meets no new grant that it would have broken.
 
@@ -1305,7 +1374,9 @@ the oplock". tnlock's waiter retries the whole call instead. So its wait
 holds until its context next calls `tnl_open()`, `tnl_open_upgrade()`,
 `tnl_lock()`, `tnl_break()` or `tnl_set_delete()` on the file, or until
 `break_timeout_ms` passes. No grant that the retry would break again is
-made before the retry. A wait for a lock (S7.6) holds nothing.
+made before the retry. A request that is cancelled is never retried, so
+`tnl_wait_cancel()` ends its hold at once (S4.9). A wait for a lock
+(S7.6) holds nothing.
 
 A hold of the caller's own key limits nothing for the caller. A file
 keeps its state while it has holds (S2.2). Listings do not show holds.
@@ -1491,25 +1562,49 @@ to Held", and it keeps a batch oplock open in the same way. A break that
 needs an ack sets that state to Breaking (3.3.4.6, 3.3.4.7). Any other
 durable open closes as in S1.5.
 
+An open can also become an orphan while its owner lives on, when its
+connection or its session ends. `tnl_close_flags()` with
+`TNL_CLOSE_ORPHAN` makes a durable open an orphan by the rule above,
+since MS-SMB2 3.3.7.1 keeps the opens of a lost connection by that rule.
+With `TNL_CLOSE_ORPHAN_ANY`, a durable open becomes an orphan whatever
+its grant. MS-SMB2 3.3.5.6 keeps every open of a session at a LOGOFF if
+"Open.IsDurable is TRUE". So the server tells a LOGOFF from a lost
+connection. With either flag, any other open closes as with
+`tnl_close()`, and the result may hand a delete over (S3.5). The two
+flags together give `TNL_INVALID`, and the handle stays open.
+
+An open that becomes an orphan this way has `TNL_CLOSE_ORPHANED` in the
+result. Its `durable_ms` counts from the call, since MS-SMB2 3.3.5.6 and
+3.3.7.1 set "DurableOpenScavengerTimeout" from the current time. It
+keeps its locks, its holds end (S4.11), its grant's home moves as S4.4
+says, and the waiters on the file get `TNL_EV_RETRY`. The owner and its
+other opens go on.
+
 An orphan keeps its share modes, its grant (frozen), its byte-range
 locks, its blob, its owner data and its cookie. It has no handle. Its
 locks conflict as before (S7.3, S7.8) until it is purged.
 
-A lock of another key purges a non-persistent orphan first, since S7.6
-breaks its grant (S6.3). So such an orphan's locks hold back only I/O
-checks, locks of its own key, and locks with `TNL_LK_ALLOC` that start
-at or beyond `alloc_size`. Locks of that last kind break no lease or
-oplock (S7.6). A break of the orphan's grant that is in progress stays
-in progress until an ack after a reconnect, or until the timeout (S4.6).
+A lock of another key purges a non-persistent orphan whose grant holds
+caching first, since S7.6 breaks that grant (S6.3). So such an orphan's
+locks hold back only I/O checks, locks of its own key, and locks with
+`TNL_LK_ALLOC` that start at or beyond `alloc_size`. Locks of that last
+kind break no lease or oplock (S7.6). An orphan whose grant holds
+nothing, which `TNL_CLOSE_ORPHAN_ANY` and S6.3 can leave, holds back
+every lock over its locks until it expires or is purged. MS-SMB2
+3.3.6.2 keeps such an open until its timer. A break of the orphan's
+grant that is in progress stays in progress until an ack, or until the
+timeout (S4.6).
 
 ### S6.3 Purges
 
 A purge closes an orphan with its locks, as `tnl_close()` closes an
-open. An orphan is purged in four cases.
+open. An orphan is purged in five cases.
 
 - A new open conflicts with it by share mode (step 3 of S3.4).
 - An operation would break its grant to a state without handle caching
   (S3.4 steps 2 to 4, S4.7, S5.1, S7.6).
+- An operation would break its lease, and no context can take the
+  break, as below.
 - Its grant loses handle caching at a timeout (S4.6).
 - Its `durable_ms` has passed since tnlock noticed that its owner ended
   (S1.6). `durable_ms` comes from the open request, and 0 means 60000. A
@@ -1524,10 +1619,27 @@ that target differs from that state and lacks handle caching.
 
 A break whose target keeps handle caching keeps the orphan. MS-SMB2
 3.3.6.2 says that "The server MUST guarantee that the open is not closed
-before the timer expires". The break stays in progress, as a persistent
-orphan's break does, and the operation waits for it or goes on as S4.9
-says. The reconnect gets the break and can ack it (S6.4). The break's
-timeout takes handle caching away, which purges the orphan.
+before the timer expires". MS-SMB2 3.3.4.7 sends the lease break to the
+client on any of its connections: "The server MUST look up all the
+connections in ConnectionList where Connection.ClientGuid matches the
+provided ClientGuid." So the break goes to the grant's home as S4.4
+says. That is the context of a live open of the lease, or a home that
+lives, or else the context of the operation's caller when the caller
+has the lease's client key. The operation then waits for the break or
+goes on as S4.9 says. A reconnect gets the break and can ack it (S6.4).
+The break's timeout takes handle caching away, which purges the orphan.
+
+With none of those contexts, the lease break cannot be sent. For a
+persistent open, MS-SMB2 3.3.4.7 then "MUST take no further action". So
+the lease of a persistent orphan stays in its break until a reconnect
+acks it, or until the timeout (S4.6). Any other orphan of the lease is
+purged at once, as for a share conflict, and the operation goes on. An
+open makes these purges in step 3 of S3.4. Windows servers close such
+an open. 3.3.4.7 instead completes the break with "NONE" as the new
+lease state and closes no open (GAPS.md). A lease that still has an
+open, whose owner ended before tnlock noticed (S1.6), gets the state 0
+at once, as at an ack of 0 (S4.5). An oplock break that cannot be sent
+purges the orphan too, as the second case above says (MS-SMB2 3.3.4.6).
 
 A variant may apply expiry and break timeouts (S4.6) lazily. They must
 have taken effect by the time any call uses the file or the cookie,
@@ -1596,9 +1708,20 @@ gets no second one. Either way the break's timeout (S4.6) starts again
 at the reconnect.
 
 With no orphan, or an expired one, the reconnect returns
-`TNL_NOT_FOUND`. A live open with that cookie gives `TNL_EXISTS`. A
-`blob` smaller than the orphan's blob gives `TNL_TOO_BIG`, and so does
-an `owner_data` smaller than its owner data. `blob_len` and `owner_len`
+`TNL_NOT_FOUND`. So does an SMB2 reconnect of an orphan that is not
+persistent and whose grant lacks handle caching, and the orphan stays
+as it was. MS-SMB2 3.3.5.9.7 fails the reconnect with
+STATUS_OBJECT_NAME_NOT_FOUND when "Open.IsDurable is TRUE and
+Open.Lease.LeaseState does not contain SMB2_LEASE_HANDLE_CACHING", and
+when the open has no lease and its oplock is not a batch oplock, which
+is the one oplock with handle caching (S4.4). 3.3.5.9.12 has the same
+tests for a durable v2 reconnect, the first of them a SHOULD. 3.3.5.9.7
+makes these tests before the user check, so `tnl_orphan_get()` gives
+`TNL_NOT_FOUND` for such an orphan too.
+
+A live open with that cookie gives `TNL_EXISTS`. A `blob` smaller than
+the orphan's blob gives `TNL_TOO_BIG`, and so does an `owner_data`
+smaller than its owner data. `blob_len` and `owner_len`
 then give the sizes stored, as in S8.3, and the orphan stays as it was.
 With a NULL `blob`, the reconnect goes ahead, and `blob_len` gives the
 blob's size. A NULL `owner_data` works in the same way with `owner_len`.

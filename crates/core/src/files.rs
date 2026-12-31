@@ -219,7 +219,8 @@ impl<P: Platform> Engine<P> {
 
     /// Queues TNL_EV_BREAK for the grant's home context. The node is
     /// allocated in the transaction, so a full table fails the whole
-    /// transaction (S10.4).
+    /// transaction (S10.4). False says that no context could take the
+    /// event, since the grant's opens are all orphans and its home ended.
     pub fn ev_break(
         &self,
         txn: &mut Txn<'_, P>,
@@ -228,8 +229,8 @@ impl<P: Platform> Engine<P> {
         from: u32,
         to: u32,
         flags: u32,
-    ) {
-        self.ev_break_from(txn, grant, file, from, to, flags, false);
+    ) -> bool {
+        self.ev_break_from(txn, grant, file, from, to, flags, false)
     }
 
     /// Does what ev_break does. With `spare`, the node is the one that the
@@ -244,7 +245,7 @@ impl<P: Platform> Engine<P> {
         to: u32,
         flags: u32,
         spare: bool,
-    ) {
+    ) -> bool {
         let grant_slot = self.grant(grant);
         let (home, home_gen) = (grant_slot.home.load(Relaxed), grant_slot.home_gen.load(Relaxed));
         let home_lives = self.ctx_valid(txn.log(), site::BREAK_HOME, home, home_gen);
@@ -255,7 +256,7 @@ impl<P: Platform> Engine<P> {
             match self.live_home(txn.log(), file, grant, 0) {
                 Some((ctx, ctx_gen)) => self.set_home(txn, grant, ctx, ctx_gen),
                 None if home_lives => {}
-                None => return,
+                None => return false,
             }
         }
         let grant_slot = self.grant(grant);
@@ -268,7 +269,7 @@ impl<P: Platform> Engine<P> {
             txn.alloc(TABLE_WAITER)
         };
         if node == 0 {
-            return;
+            return true;
         }
         let node_slot = self.waiter(node);
         // A break node names its grant, not its file (unread.rs).
@@ -295,6 +296,7 @@ impl<P: Platform> Engine<P> {
             lease: grant_slot.lease.get(),
         });
         txn.queue_event(node);
+        true
     }
 
     /// Queues `event` of file `file` for context (ctx, ctx_gen), to go at the
@@ -507,6 +509,9 @@ impl<P: Platform> Engine<P> {
         grant_slot.file.store(file, Relaxed);
         grant_slot.client.set(*client);
         grant_slot.lease.set(*lease);
+        if state != 0 {
+            self.unquiet(file);
+        }
         grant_slot.state.store(state, Relaxed);
         grant_slot
             .epoch
@@ -729,10 +734,13 @@ impl<P: Platform> Engine<P> {
     }
 
     /// Sets a grant's state, keeping the file's count of grants that hold
-    /// write caching.
+    /// write caching, and its quiet word.
     pub fn grant_set_state(&self, txn: &mut Txn<'_, P>, file: u32, grant: u32, state: u32) {
         let file_slot = self.file(file);
         let grant_slot = self.grant(grant);
+        if state != 0 {
+            self.unquiet(file);
+        }
         txn.touch(grant_slot);
         let had = grant_slot.state.load(Relaxed) & CACHE_WRITE != 0;
         let has = state & CACHE_WRITE != 0;
@@ -974,7 +982,7 @@ impl<P: Platform> Engine<P> {
 
     /// Does `open` become an orphan at its owner's end (S6.2; MS-SMB2 3.3.7.1)?
     /// Context `log` counts a refusal.
-    fn orphans(&self, log: u32, open: u32) -> bool {
+    pub fn orphans(&self, log: u32, open: u32) -> bool {
         let open_slot = self.open_s(open);
         let flags = open_slot.flags.load(Relaxed) as u32;
         if flags & OPEN_DURABLE == 0 {
